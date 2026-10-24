@@ -14,6 +14,10 @@ trigger:
     to: "off"
     for: "00:05:00"
 condition:
+  # Shower protection applies to this independent shutoff path too.
+  - condition: state
+    entity_id: binary_sensor.bathroom_shower_active
+    state: "off"
   # Only run if the group or a specific bulb still reports "on"
   - condition: state
     entity_id: light.sink_light
@@ -29,6 +33,9 @@ action:
 
   # 3. Double-tap: If any individual bulb is still "on" (the ghost), kill it individually
   - if:
+      - condition: state
+        entity_id: binary_sensor.bathroom_shower_active
+        state: "off"
       - condition: state
         entity_id: light.sink_light
         state: "on"

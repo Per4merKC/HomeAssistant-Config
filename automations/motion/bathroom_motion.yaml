@@ -13,7 +13,7 @@ triggers:
 
 actions:
   #################################################
-  # VARIABLES (compute everything once)
+  # VARIABLES (initial lighting appearance only; shower protection is live)
   #################################################
 
   - variables:
@@ -82,9 +82,6 @@ actions:
           )
         }}
 
-      timeout: >
-        {{ "00:20:00" if shower_mode else "00:03:00" }}
-
   #################################################
   # TURN LIGHTS ON (IF NOT OVERRIDDEN)
   #################################################
@@ -107,11 +104,28 @@ actions:
   # WAIT UNTIL ROOM EMPTY
   #################################################
 
-  - wait_for_trigger:
-      - platform: state
-        entity_id: binary_sensor.ep1_bathroom_occupancy
-        to: "off"
-        for: "{{ timeout }}"
+  # Start the normal three-minute countdown only when both conditions are met.
+  # Occupancy or a newly detected shower cancels that countdown and starts over.
+  - repeat:
+      sequence:
+        - wait_template: >-
+            {{ is_state('binary_sensor.ep1_bathroom_occupancy', 'off')
+               and is_state('binary_sensor.bathroom_shower_active', 'off') }}
+        - wait_for_trigger:
+            - platform: state
+              entity_id: binary_sensor.ep1_bathroom_occupancy
+              to: "on"
+            - platform: state
+              entity_id: binary_sensor.bathroom_shower_active
+              to: "on"
+          timeout: "00:03:00"
+          continue_on_timeout: true
+      until:
+        - condition: template
+          value_template: >-
+            {{ not wait.completed
+               and is_state('binary_sensor.ep1_bathroom_occupancy', 'off')
+               and is_state('binary_sensor.bathroom_shower_active', 'off') }}
 
   #################################################
   # TURN LIGHTS OFF

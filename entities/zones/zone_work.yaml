@@ -1,8 +1,8 @@
 ---
-# 6160 Sprint Parkway, Overland Park; radius includes the building and GPS margin.
+# 6160 Sprint Parkway, Overland Park
 name: T-Mobile
 latitude: 38.9159856
 longitude: -94.6570049
 icon: mdi:cellphone-cog
 passive: false
-radius: 125
+radius: 75

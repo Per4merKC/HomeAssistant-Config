@@ -1,8 +1,45 @@
 ---
+sensor:
+  - name: Bathroom House Humidity
+    unique_id: bathroom_house_humidity_reference
+    default_entity_id: sensor.bathroom_house_humidity
+    unit_of_measurement: "%"
+    device_class: humidity
+    state: >-
+      {% set values = [
+        states('sensor.ep1_den_humidity'),
+        states('sensor.thermostat_humidity'),
+        states('sensor.netatmo_netatmo_indoor_humidity'),
+        states('sensor.kitchen_motion_humidity'),
+        states('sensor.livingroom_motion_humidity')
+      ] | select('is_number') | map('float') | sort | list %}
+      {% set count = values | count %}
+      {% if count == 0 %}
+        {{ none }}
+      {% elif count % 2 == 1 %}
+        {{ values[count // 2] | round(1) }}
+      {% else %}
+        {{ ((values[count // 2 - 1] + values[count // 2]) / 2) | round(1) }}
+      {% endif %}
+
 binary_sensor:
   - name: Bathroom Shower Active
-    state: >
-      {{
-        states('sensor.bathroom_humidity_rate')
-        | float > 0.8
-      }}
+    # Let steam settle before returning to normal motion-light shutdown.
+    delay_off: "00:10:00"
+    state: >-
+      {% set bathroom = states('sensor.ep1_bathroom_humidity') | float(none) %}
+      {% set house = states('sensor.bathroom_house_humidity') | float(none) %}
+      {% set rate = states('sensor.bathroom_humidity_rate') | float(0) %}
+      {% if bathroom is not none and house is not none %}
+        {% set difference = bathroom - house %}
+        {{ difference >= 10 or (difference >= 3 and rate > 0.8) }}
+      {% else %}
+        false
+      {% endif %}
+    attributes:
+      bathroom_humidity: "{{ states('sensor.ep1_bathroom_humidity') }}"
+      house_humidity: "{{ states('sensor.bathroom_house_humidity') }}"
+      difference_percentage_points: >-
+        {% set bathroom = states('sensor.ep1_bathroom_humidity') | float(none) %}
+        {% set house = states('sensor.bathroom_house_humidity') | float(none) %}
+        {{ (bathroom - house) | round(1) if bathroom is not none and house is not none else none }}

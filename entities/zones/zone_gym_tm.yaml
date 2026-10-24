@@ -1,7 +1,8 @@
 ---
+# Building 6400 Sprint Parkway
 name: T-Mobile Gym
-latitude: 38.9163309328966
-longitude: -94.65930819511415
+latitude: 38.9163105
+longitude: -94.6590880
 icon: mdi:dumbbell
 passive: false
-radius: 29
+radius: 50

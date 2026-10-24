@@ -20,6 +20,10 @@ trigger:
     entity_id: person.robert
     zone: zone.trader_joe_s
     event: enter
+  - platform: zone
+    entity_id: person.robert
+    zone: zone.trader_joe_s_merriam
+    event: enter
 condition:
   - condition: numeric_state
     entity_id: sensor.shopping_list_items

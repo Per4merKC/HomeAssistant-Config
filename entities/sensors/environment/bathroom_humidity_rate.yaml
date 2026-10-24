@@ -5,3 +5,5 @@ name: Bathroom Humidity Rate
 round: 2
 unit_time: min
 time_window: "00:03:00"
+# Recalculate when readings are unchanged so the rise rate does not stay stale.
+max_sub_interval: "00:01:00"
