@@ -10,7 +10,7 @@ trigger:
 action:
   - service: conversation.process
     data:
-      agent_id: conversation.openai_conversation
+      agent_id: conversation.google_generative_ai
       text: Welcome John Home
     response_variable: welcome_response
   - service: notify.alexa_media

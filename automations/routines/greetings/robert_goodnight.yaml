@@ -1,0 +1,18 @@
+---
+id: "00086"
+alias: "Goodnight Robert"
+description: "Announce goodnight on the Bedroom Echo when Robert gets into bed"
+mode: single
+trigger:
+  - platform: state
+    entity_id: binary_sensor.withings_in_bed_robert
+    to: "on"
+    for:
+      minutes: 1
+action:
+  - service: script.alexa_smart_notifications
+    data:
+      title: "Goodnight"
+      message: "Goodnight, Robert. Sleep well."
+      target: "Bedroom"
+      priority: "Normal"

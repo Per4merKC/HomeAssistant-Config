@@ -1,0 +1,67 @@
+---
+id: "00091"
+alias: "Plant Watering Check (AM)"
+description: >
+  Daily check of garage-overwintering plant moisture against a
+  seasonally-adjusted floor (see entities/templates/plant_moisture_thresholds.yaml
+  - the floor drops once a plant's own temperature sensor reads below its
+  normal min_temperature, i.e. garage dormancy). Only notifies/announces
+  when a plant is actually dry, and only once everyone is out of bed and
+  someone is home - never on a fixed watering schedule.
+mode: single
+trigger:
+  - platform: time
+    at: "09:00:00"
+condition:
+  - condition: state
+    entity_id: binary_sensor.withings_in_bed_john
+    state: "off"
+  - condition: state
+    entity_id: binary_sensor.withings_in_bed_robert
+    state: "off"
+  - condition: or
+    conditions:
+      - condition: state
+        entity_id: person.john
+        state: "home"
+      - condition: state
+        entity_id: person.robert
+        state: "home"
+action:
+  - variables:
+      plants: >-
+        {% set plant_list = [
+          {'name': 'Ficus Tree', 'moisture': 'sensor.ficus_tree_soil_moisture', 'floor': 'sensor.ficus_tree_moisture_floor'},
+          {'name': 'Philodendron', 'moisture': 'sensor.philodendron_soil_moisture', 'floor': 'sensor.philodendron_moisture_floor'}
+        ] %}
+        {% set ns = namespace(dry=[]) %}
+        {% for p in plant_list %}
+          {% set m = states(p.moisture) | float(-1) %}
+          {% set f = states(p.floor) | float(-1) %}
+          {% if m >= 0 and f >= 0 and m < f %}
+            {% set ns.dry = ns.dry + [{'name': p.name, 'moisture': m, 'floor': f}] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.dry }}
+  - if:
+      - condition: template
+        value_template: "{{ plants | length > 0 }}"
+    then:
+      - service: script.text_notify_all
+        data:
+          title: "Plants need water"
+          message: >-
+            {% set parts = [] %}
+            {% for p in plants %}
+              {% set parts = parts + [p.name ~ ': ' ~ p.moisture ~ '% (floor ' ~ p.floor ~ '%)'] %}
+            {% endfor %}
+            {{ parts | join('; ') }}
+      - service: script.alexa_smart_notifications
+        data:
+          title: "Plant Watering"
+          target: "All"
+          priority: "Normal"
+          message: >-
+            Good morning. {{ plants | length }}
+            {{ 'plant needs' if plants | length == 1 else 'plants need' }}
+            watering: {{ plants | map(attribute='name') | list | join(' and ') }}.

@@ -25,7 +25,7 @@ action:
   - action: conversation.process
     continue_on_error: true
     data:
-      agent_id: conversation.chatgpt
+      agent_id: conversation.google_generative_ai
       text: >-
         Your objective is to cheerfully remind Robert to take his evening
         medicines, using light, upbeat beekeeper and beehive-themed humor.

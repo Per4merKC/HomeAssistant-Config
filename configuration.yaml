@@ -4,7 +4,7 @@ homeassistant:
   currency: USD
   elevation: 283
   external_url: https://hive.honeyhaus.dev
-  internal_url: http://192.168.86.30:8123
+  internal_url: http://10.0.1.10:8123
   language: en
   latitude: !secret ha_lat
   longitude: !secret ha_lon
@@ -12,4 +12,9 @@ homeassistant:
   packages: !include_dir_named integrations
   temperature_unit: F
   time_zone: America/Chicago
+  customize:
+    plant.ficus_tree:
+      entity_picture: /local/plants/ficus.jpg
+    plant.philodendron:
+      entity_picture: /local/plants/philodendron.jpg
 default_config:

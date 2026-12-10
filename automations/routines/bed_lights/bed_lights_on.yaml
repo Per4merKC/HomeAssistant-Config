@@ -3,9 +3,8 @@ id: "00005"
 alias: "Bed Lights: Button 1 Press (On)"
 description: >
   Single press of IKEA button 1 turns the bed lights on. Dim red if
-  someone appears to be in bed (input_boolean.john_bed or
-  binary_sensor.withings_in_bed_robert — swap these for whichever
-  presence signal is actually authoritative), otherwise bright white.
+  someone appears to be in bed (binary_sensor.withings_in_bed_john or
+  binary_sensor.withings_in_bed_robert), otherwise bright white.
 trigger:
   # No `attribute: event_type` here on purpose: HA's attribute-scoped
   # state trigger only fires when that attribute's VALUE CHANGES from
@@ -28,7 +27,7 @@ action:
           - condition: or
             conditions:
               - condition: state
-                entity_id: input_boolean.john_bed
+                entity_id: binary_sensor.withings_in_bed_john
                 state: "on"
               - condition: state
                 entity_id: binary_sensor.withings_in_bed_robert

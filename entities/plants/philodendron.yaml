@@ -1,0 +1,11 @@
+---
+Philodendron:
+  sensors:
+    moisture: sensor.philodendron_soil_moisture
+    battery: sensor.philodendron_battery
+    temperature: sensor.philodendron_temperature
+  min_moisture: 20
+  max_moisture: 60
+  min_battery: 20
+  min_temperature: 65
+  max_temperature: 80

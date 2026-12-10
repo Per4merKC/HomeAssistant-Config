@@ -41,7 +41,7 @@ action:
                       - condition: or
                         conditions:
                           - condition: state
-                            entity_id: input_boolean.john_bed
+                            entity_id: binary_sensor.withings_in_bed_john
                             state: "on"
                           - condition: state
                             entity_id: binary_sensor.withings_in_bed_robert

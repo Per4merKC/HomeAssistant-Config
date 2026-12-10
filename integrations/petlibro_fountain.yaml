@@ -1,0 +1,93 @@
+# -------------------------------------------------------------------------
+# PETLIBRO: Kitchen Cat Fountain
+# Dockstream 2 Smart Fountain (Cordless Model) - runs on its internal
+# battery by design; "power_state: off" is normal, not a fault.
+# -------------------------------------------------------------------------
+
+automation:
+  - id: "00087"
+    alias: "Cat Fountain Battery Low"
+    description: "Remind us to charge the cat fountain when its internal battery runs low"
+    trigger:
+      - platform: state
+        entity_id: sensor.kitchen_cat_fountain_battery_level
+        to: "low"
+    action:
+      - service: script.text_notify_all
+        data:
+          title: "Cat Fountain Battery Low"
+          message: "The cat fountain's battery is running low - time to plug it in and recharge."
+
+  - id: "00088"
+    alias: "Cat Fountain Low Water"
+    description: "Notify when the fountain's water level drops below its configured low-water threshold"
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.kitchen_cat_fountain_remaining_water_2
+        below: number.kitchen_cat_fountain_water_low_threshold
+    action:
+      - service: script.text_notify_all
+        data:
+          title: "Cat Fountain Low Water"
+          message: >-
+            The cat fountain is down to {{ states('sensor.kitchen_cat_fountain_remaining_water_2') }}%
+            water - time for a refill.
+
+  - id: "00089"
+    alias: "Cat Fountain Filter & Cleaning Reminder"
+    description: "Remind us a few days before the filter or cleaning cycle runs out"
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.kitchen_cat_fountain_remaining_filter_day
+        below: 3
+        id: filter
+      - platform: numeric_state
+        entity_id: sensor.kitchen_cat_fountain_remaining_cleaning_days
+        below: 3
+        id: cleaning
+    action:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: filter
+            sequence:
+              - service: script.text_notify_all
+                data:
+                  title: "Cat Fountain Filter"
+                  message: >-
+                    The cat fountain's filter needs replacing in about
+                    {{ states('sensor.kitchen_cat_fountain_remaining_filter_day') }} day(s).
+                    Press the Filter Reset button once it's swapped.
+          - conditions:
+              - condition: trigger
+                id: cleaning
+            sequence:
+              - service: script.text_notify_all
+                data:
+                  title: "Cat Fountain Cleaning"
+                  message: >-
+                    The cat fountain is due for a cleaning in about
+                    {{ states('sensor.kitchen_cat_fountain_remaining_cleaning_days') }} day(s).
+                    Press the Cleaning Reset button once it's done.
+
+  - id: "00090"
+    alias: "Cat Fountain Drinking Stats Display"
+    description: "Push today's visit count and water consumption to the AWTRIX display"
+    trigger:
+      - platform: state
+        entity_id: sensor.kitchen_cat_fountain_today_s_total_drinking_times
+    action:
+      - service: mqtt.publish
+        data:
+          topic: awtrixng-4200c8/cmd/apps/pushed/cat_fountain
+          qos: 0
+          retain: false
+          payload: >-
+            {{ {
+              "icon": "catlooking",
+              "text": (states('sensor.kitchen_cat_fountain_today_s_total_drinking_times')
+                ~ " visits, "
+                ~ (states('sensor.kitchen_cat_fountain_today_s_water_consumption') | float(0) | round(1) | string)
+                ~ "oz"),
+              "durationMs": 5000
+            } | to_json }}

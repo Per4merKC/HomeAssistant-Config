@@ -1,0 +1,11 @@
+---
+Ficus Tree:
+  sensors:
+    moisture: sensor.ficus_tree_soil_moisture
+    battery: sensor.ficus_tree_battery
+    temperature: sensor.ficus_tree_temperature
+  min_moisture: 15
+  max_moisture: 60
+  min_battery: 20
+  min_temperature: 60
+  max_temperature: 75

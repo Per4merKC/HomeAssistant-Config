@@ -1,6 +1,6 @@
 # Script Listing
 
- > Next Available Number: 00086
+ > Next Available Number: 00092
 
 <!-- markdownlint-disable MD009 MD019 -->
 
@@ -91,5 +91,11 @@
 |  00083 | duolingo                 | Clear the Duolingo success app from AWTRIX at midnight                                                                                                             | integrations          |
 |  00084 | mousetrap_clear          | Clear the AWTRIX mousetrap app when the trap sensor returns to off                                                                                                  | security              |
 |  00085 | laundry                  | AWTRIX running status, waiting-load count, and move/empty reminders                                                                                                  | integrations          |
+|  00086 | robert_goodnight         | Announce goodnight on the Bedroom Echo when Robert gets into bed                                                                                                    | routines/greetings    |
+|  00087 | petlibro_fountain        | Remind us to charge the cat fountain when its internal battery runs low                                                                                             | integrations          |
+|  00088 | petlibro_fountain        | Notify when the cat fountain's water level drops below its low-water threshold                                                                                     | integrations          |
+|  00089 | petlibro_fountain        | Remind us a few days before the cat fountain's filter or cleaning cycle runs out                                                                                    | integrations          |
+|  00090 | petlibro_fountain        | Push today's cat fountain visit count and water consumption to the AWTRIX display                                                                                  | integrations          |
+|  00091 | plant_watering_check     | Daily AM check of garage-overwintering plant moisture vs. seasonal floor; notifies/announces only if a plant is dry | routines/plants       |
 
 <!-- markdownlint-enable MD009 MD019 -->

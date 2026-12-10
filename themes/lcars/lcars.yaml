@@ -351,8 +351,8 @@
   mdc-typography-font-family: var(--font-family)
   mdc-theme-on-primary: black
   mdc-theme-on-secondary: black
-  mdc-theme-text-primary-on-background: var(--lcars-ui-secondary-text)
-  mdc-theme-text-secondary-on-background: var(--lcars-ui-secondary-text)
+  mdc-theme-text-primary-on-background: var(--primary-text-color)
+  mdc-theme-text-secondary-on-background: var(--secondary-text-color)
   mdc-shape-small: 0px
 
   #App Header
@@ -421,7 +421,14 @@
       /* ----------------------------------------------- */
       /*         Dashbaord Texture and Gradient          */
       /* ----------------------------------------------- */
-      {% if not is_state('input_boolean.lcars_texture', 'off') %}
+      /* Only an explicit 'on' draws the texture, so a missing helper means
+         off -- matching lcars_sound, and matching the --lcars-texture
+         variable below, which already reports false when it is absent.
+         Keep this a CSS comment. The flattener treats an opening brace as
+         the start of a nested block, so a Jinja-style brace-hash comment
+         here is read as a selector and its words are emitted into the
+         generated rule. */
+      {% if is_state('input_boolean.lcars_texture', 'on') %}
       &::before {
         content: "";
         background: radial-gradient(ellipse farthest-corner at center center, var(--lcars-backlight-center) 0%, var(--lcars-backlight-middle) var(--lcars-backlight-middle-location), var(--lcars-backlight-outer) 100%);
@@ -446,6 +453,11 @@
         pointer-events: none;
       }
       {% endif %}
+    }
+
+    /* HA's 1px divider sits inside .sidebar-shell's border-box, leaving the sidebar 1px short of the header. */
+    .sidebar-shell {
+      border-inline-end: 0 !important;
     }
   card-mod-card-yaml: &card-mod-card |
     .: |
@@ -478,6 +490,8 @@
         --mdc-text-field-fill-color: transparent;
         --mdc-text-field-ink-color: var(--lcars-primary-text);
         --wa-form-control-value-color: var(--lcars-primary-text);
+        --mdc-theme-text-primary-on-background: var(--primary-text-color);
+        --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
         --state-icon-color: var(--lcars-primary-text);
         --card-primary-color: var(--lcars-primary-text);
         --card-secondary-color: var(--lcars-secondary-text);
@@ -529,6 +543,8 @@
           --mdc-text-field-fill-color: transparent;
           --mdc-text-field-ink-color: var(--lcars-primary-text);
           --wa-form-control-value-color: var(--lcars-primary-text);
+          --mdc-theme-text-primary-on-background: var(--primary-text-color);
+          --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
           --state-icon-color: var(--lcars-primary-text);
           --card-primary-color: var(--lcars-primary-text);
           --card-secondary-color: var(--lcars-secondary-text);
@@ -613,6 +629,8 @@
           --mdc-text-field-fill-color: transparent;
           --mdc-text-field-ink-color: var(--lcars-primary-text);
           --wa-form-control-value-color: var(--lcars-primary-text);
+          --mdc-theme-text-primary-on-background: var(--primary-text-color);
+          --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
           --state-icon-color: var(--lcars-primary-text);
           --card-primary-color: var(--lcars-primary-text);
           --card-secondary-color: var(--lcars-secondary-text);
@@ -697,6 +715,8 @@
           --mdc-text-field-fill-color: transparent;
           --mdc-text-field-ink-color: var(--lcars-primary-text);
           --wa-form-control-value-color: var(--lcars-primary-text);
+          --mdc-theme-text-primary-on-background: var(--primary-text-color);
+          --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
           --state-icon-color: var(--lcars-primary-text);
           --card-primary-color: var(--lcars-primary-text);
           --card-secondary-color: var(--lcars-secondary-text);
@@ -797,6 +817,8 @@
           --mdc-text-field-fill-color: transparent;
           --mdc-text-field-ink-color: var(--lcars-primary-text);
           --wa-form-control-value-color: var(--lcars-primary-text);
+          --mdc-theme-text-primary-on-background: var(--primary-text-color);
+          --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
           --state-icon-color: var(--lcars-primary-text);
           --card-primary-color: var(--lcars-primary-text);
           --card-secondary-color: var(--lcars-secondary-text);
@@ -954,6 +976,13 @@
             > #content {
               padding-left: calc(var(--lcars-vertical-border) + 18px);
               justify-content: right;
+            }
+            > ha-state-icon {
+              border-top-right-radius: 0px;
+              border-bottom-right-radius: 0px;
+              border-top-left-radius: 0px;
+              border-bottom-left-radius: 0px;
+              box-sizing: content-box;
             }
           }
         }
@@ -1233,6 +1262,8 @@
           --mdc-text-field-fill-color: transparent;
           --mdc-text-field-ink-color: var(--lcars-primary-text);
           --wa-form-control-value-color: var(--lcars-primary-text);
+          --mdc-theme-text-primary-on-background: var(--primary-text-color);
+          --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
           --state-icon-color: var(--lcars-primary-text);
           --card-primary-color: var(--lcars-primary-text);
           --card-secondary-color: var(--lcars-secondary-text);
@@ -1370,6 +1401,8 @@
           --mdc-text-field-fill-color: transparent;
           --mdc-text-field-ink-color: var(--lcars-primary-text);
           --wa-form-control-value-color: var(--lcars-primary-text);
+          --mdc-theme-text-primary-on-background: var(--primary-text-color);
+          --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
           --state-icon-color: var(--lcars-primary-text);
           --card-primary-color: var(--lcars-primary-text);
           --card-secondary-color: var(--lcars-secondary-text);
@@ -1417,7 +1450,9 @@
             padding: 5px max(15px, var(--list-border-right)) 5px max(15px, var(--list-border-left));
             height: 50px;
           }
-          ha-sortable > ha-list {
+          /* ha-list / ha-check-list-item up to 2026.11; ha-list-selectable /
+             ha-list-item-option from 2026.12 */
+          ha-sortable > :is(ha-list, ha-list-selectable) {
             .header {
               background-color: var(--lcars-card-top-color);
               color: var(--lcars-card-top-text);
@@ -1436,7 +1471,7 @@
               }
             }
 
-            ha-check-list-item {
+            :is(ha-check-list-item, ha-list-item-option) {
               --check-border-right: 5px;
               --check-border-left: 0px;
               --flex-left: 1;
@@ -1455,11 +1490,49 @@
               padding-top: 0px var(--list-border-right) 0px var(--list-border-left);
               height: 60px;
             }
-            ha-check-list-item.completed {
+            /* 2026.12: the row lays out in the item's shadow (see
+               ha-list-item-option$ below); the checkbox is slotted here */
+            ha-list-item-option {
+              --ha-row-item-gap: 0px;
+              --ha-row-item-padding-block: 0px;
+              --ha-row-item-padding-inline: 0px;
+              --ha-row-item-min-height: 60px;
+              --ha-list-item-selected-background: transparent;
+              --ha-checkbox-border-color: var(--completed-color);
+              --ha-checkbox-checked-background-color: transparent;
+              --ha-checkbox-checked-icon-color: var(--completed-text-color);
+
+              > ha-checkbox {
+                border-right: var(--check-border-right) solid var(--lcars-background-color);
+                border-left: var(--check-border-left) solid var(--lcars-background-color);
+                height: 100%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                min-width: 50px;
+
+                --right-shift: calc( var(--flex-left) * var(--left-border) );
+                --left-shift: calc( var(--flex-right) * var(--right-border) );
+                margin-right: calc( 0px - 5px * var(--right-shift) );
+                padding-left: calc( 5px * var(--right-shift) );
+                margin-left: calc( 0px - 5px * var(--left-shift) );
+                padding-right: calc( 5px * var(--left-shift) );
+
+                /* centre the box itself: drop the gap and the empty label beside it */
+                &::part(base) {
+                  align-self: center;
+                  gap: 0;
+                }
+                &::part(label) {
+                  display: none;
+                }
+              }
+            }
+            :is(ha-check-list-item, ha-list-item-option).completed {
               background-color: var(--completed-color);
               color: var(--completed-text-color);
             }
-            ha-check-list-item.completed ha-svg-icon {
+            :is(ha-check-list-item, ha-list-item-option).completed ha-svg-icon {
               background-color: var(--completed-text-color);
             }
             ha-check-list-item .mdc-checkbox {
@@ -1475,7 +1548,7 @@
               border-color: var(--lcars-background-color);
               background-color: var(--lcars-background-color);
             }
-            ha-check-list-item .summary {
+            :is(ha-check-list-item, ha-list-item-option) .summary {
               font-size: 1.2rem;
               position: absolute;
               right: max(8px, var(--list-border-right));
@@ -1515,8 +1588,9 @@
       ha-card:is(.list-capped-right),
       ha-card:is(.list-barrel-right) {
         & > ha-card, &:is(ha-card) {
-          > ha-sortable > ha-list > ha-check-list-item {
+          > ha-sortable > :is(ha-list, ha-list-selectable) > :is(ha-check-list-item, ha-list-item-option) {
             flex-direction: row-reverse;
+            --lcars-todo-direction: row-reverse;
             --check-border-left: 5px;
             --check-border-right: 0px;
             --flex-left: 0;
@@ -1578,6 +1652,17 @@
               margin-left: calc( 0px - 5px * var(--left-shift) );
               padding-right: calc( 5px * var(--left-shift) );
             }
+          }
+        }
+    "ha-card ha-sortable ha-list-selectable":
+      "ha-list-item-option$": |
+        @container style(--lcars-type: "todo-list") {
+          /* div.base outranks the component's own .base rule */
+          div.base {
+            flex: 1 1 auto;
+            align-items: stretch;
+            height: 100%;
+            flex-direction: var(--lcars-todo-direction, row);
           }
         }
     # Markdown h1 fix
@@ -2004,6 +2089,9 @@
         --mdc-text-field-fill-color: transparent;
         --mdc-text-field-ink-color: var(--lcars-primary-text);
         --wa-form-control-value-color: var(--lcars-primary-text);
+        --mdc-theme-text-primary-on-background: var(--primary-text-color);
+        --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
+        --state-icon-color: var(--lcars-primary-text);
       }
       ha-panel-config{
         &::before {
@@ -2457,6 +2545,9 @@
         --mdc-text-field-fill-color: transparent;
         --mdc-text-field-ink-color: var(--lcars-primary-text);
         --wa-form-control-value-color: var(--lcars-primary-text);
+        --mdc-theme-text-primary-on-background: var(--primary-text-color);
+        --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
+        --state-icon-color: var(--lcars-primary-text);
       }
     $: |
       :host {
@@ -2501,6 +2592,9 @@
         --mdc-text-field-fill-color: transparent;
         --mdc-text-field-ink-color: var(--lcars-primary-text);
         --wa-form-control-value-color: var(--lcars-primary-text);
+        --mdc-theme-text-primary-on-background: var(--primary-text-color);
+        --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
+        --state-icon-color: var(--lcars-primary-text);
       }
     $: |
       :host {
@@ -2536,6 +2630,9 @@
         --mdc-text-field-fill-color: transparent;
         --mdc-text-field-ink-color: var(--lcars-primary-text);
         --wa-form-control-value-color: var(--lcars-primary-text);
+        --mdc-theme-text-primary-on-background: var(--primary-text-color);
+        --mdc-theme-text-secondary-on-background: var(--secondary-text-color);
+        --state-icon-color: var(--lcars-primary-text);
       }
       button.breadcrumb {
         font-family: var(--font-family);
@@ -2550,7 +2647,10 @@
   # ===================================================== #
   card-mod-sidebar-yaml: &card-mod-sidebar |
     ha-list-item-button$: |
-      #item {
+      /* #item: the row up to 2026.11; div.base: from 2026.12, where the row
+         lost its id (div.base outranks the component's own .base rule) */
+      #item,
+      div.base {
         column-gap: 0;
         padding: 0;
         align-items: stretch;
@@ -2758,9 +2858,6 @@
       }
 
       :host([expanded]) {
-        /* as of 2026.06, the 100% width isn't filling the slot */
-        width: var(--ha-sidebar-width);
-
         ha-list-item-button:not(.selected) {
           ha-icon,
           ha-user-badge,

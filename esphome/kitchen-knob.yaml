@@ -1,0 +1,1251 @@
+# Kitchen Knob - ESPHome firmware for the 1.28" ESP32-S3 rotary display
+# Pin assignments come from Elecrow's CrowPanel 1.28" rotary display guides.
+# Put kitchen_helpers.h in the same ESPHome folder as this file.
+
+substitutions:
+  name: kitchen-knob
+  friendly_name: Kitchen Knob
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  includes:
+    - kitchen_helpers.h
+  platformio_options:
+    build_flags: "-DBOARD_HAS_PSRAM"
+    board_build.esp-idf.memory_type: qio_opi
+  on_boot:
+    - priority: 600
+      then:
+        - output.turn_on: lcd_power_1
+        - output.turn_on: lcd_power_2
+        - output.turn_off: power_light
+        - light.turn_on:
+            id: backlight
+            brightness: 80%
+
+esp32:
+  board: esp32-s3-devkitc-1
+  framework:
+    type: esp-idf
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+logger:
+
+api:
+  encryption:
+    key: !secret esphome_encryption_key
+
+ota:
+  - platform: esphome
+    encryption:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Kitchen Knob Setup"
+    password: !secret ap_password
+
+captive_portal:
+
+# ---------------- Bluetooth proxy ----------------
+# Lets Home Assistant see BLE devices (sensors, locks, etc.) through this
+# device's radio. Shares the single 2.4GHz radio with WiFi; ESP-IDF
+# handles the time-slicing.
+esp32_ble_tracker:
+
+bluetooth_proxy:
+  active: true
+
+# ---------------- Screen, touch, backlight ----------------
+spi:
+  id: spi_bus
+  mosi_pin: GPIO11
+  clk_pin: GPIO10
+
+display:
+  - platform: ili9xxx
+    id: knob_display
+    model: GC9A01A
+    spi_id: spi_bus
+    cs_pin: GPIO9
+    dc_pin: GPIO3
+    reset_pin: GPIO14
+    invert_colors: true
+    auto_clear_enabled: false
+    update_interval: never
+
+i2c:
+  - id: touch_i2c
+    sda: GPIO6
+    scl: GPIO7
+    frequency: 400kHz
+
+touchscreen:
+  - platform: cst816
+    id: knob_touch
+    i2c_id: touch_i2c
+    reset_pin: GPIO13
+    on_touch:
+      - if:
+          condition:
+            lambda: 'return id(cur_page) == 6;'
+          then:
+            - script.execute: wake_screen
+
+output:
+  - platform: ledc
+    id: backlight_pwm
+    pin: GPIO46
+    frequency: 5000Hz
+  - platform: gpio
+    id: power_light
+    pin: GPIO40
+  - platform: gpio
+    id: lcd_power_1
+    pin: GPIO1
+  - platform: gpio
+    id: lcd_power_2
+    pin: GPIO2
+
+light:
+  - platform: monochromatic
+    id: backlight
+    name: Screen backlight
+    output: backlight_pwm
+    restore_mode: ALWAYS_ON
+  # Five RGB LEDs, used as the expiration alert ring
+  - platform: esp32_rmt_led_strip
+    id: led_ring
+    name: LED ring
+    pin: GPIO48
+    num_leds: 5
+    channel_colors: GRB
+    chipset: WS2812
+
+# ---------------- State ----------------
+# Pages: 0 = home, 1 = use-soon list, 2 = confirmation, 3 = browse menu, 4 = items in a category
+globals:
+  - id: cur_page
+    type: int
+    initial_value: "0"
+  - id: idx            # selected use-soon item
+    type: int
+    initial_value: "0"
+  - id: menu_idx       # selected row in the browse menu (0 = Back, 1 = Use soon, 2+ = categories)
+    type: int
+    initial_value: "1"
+  - id: item_idx       # selected row in a category (0 = Back, 1+ = items)
+    type: int
+    initial_value: "1"
+  - id: cur_cat        # name of the open category
+    type: std::string
+    initial_value: '""'
+  - id: return_page    # where the confirmation screen goes back to
+    type: int
+    initial_value: "1"
+  - id: pending_id     # product being used
+    type: std::string
+    initial_value: '""'
+  - id: pending_name
+    type: std::string
+    initial_value: '""'
+  - id: pending_left
+    type: std::string
+    initial_value: '""'
+  - id: pending_action  # "use", "open" or "consume_opened" - which script to call
+    type: std::string
+    initial_value: '""'
+  - id: last_input     # millis() of the last knob action, for returning home when idle
+    type: uint32_t
+    initial_value: "0"
+  - id: ss_rot_outer   # screensaver outer ring rotation, degrees
+    type: float
+    initial_value: "0"
+  - id: ss_rot_inner   # screensaver inner ring rotation, degrees (spins the other way)
+    type: float
+    initial_value: "0"
+
+# ---------------- Data from Home Assistant ----------------
+sensor:
+  - platform: homeassistant
+    id: use_soon_count
+    entity_id: sensor.kitchen_use_soon
+    on_value:
+      - script.execute: refresh_screens
+  - platform: homeassistant
+    id: urgent
+    entity_id: sensor.kitchen_use_soon
+    attribute: urgent
+    on_value:
+      - script.execute: led_update
+
+  # ---------------- The knob ----------------
+  - platform: rotary_encoder
+    id: knob
+    pin_a:
+      number: GPIO45
+      mode:
+        input: true
+        pullup: true
+    pin_b:
+      number: GPIO42
+      mode:
+        input: true
+        pullup: true
+    resolution: 1
+    on_clockwise:
+      - if:
+          condition:
+            lambda: 'return id(cur_page) == 6;'
+          then:
+            - script.execute: wake_screen
+          else:
+            - script.execute:
+                id: knob_turn
+                dir: 1
+    on_anticlockwise:
+      - if:
+          condition:
+            lambda: 'return id(cur_page) == 6;'
+          then:
+            - script.execute: wake_screen
+          else:
+            - script.execute:
+                id: knob_turn
+                dir: -1
+
+text_sensor:
+  # Use soon
+  - platform: homeassistant
+    id: use_soon_names
+    entity_id: sensor.kitchen_use_soon
+    attribute: names
+    on_value:
+      - script.execute: refresh_screens
+  - platform: homeassistant
+    id: use_soon_days
+    entity_id: sensor.kitchen_use_soon
+    attribute: days
+  - platform: homeassistant
+    id: use_soon_ids
+    entity_id: sensor.kitchen_use_soon
+    attribute: ids
+  - platform: homeassistant
+    id: tonight
+    entity_id: sensor.kitchen_tonight
+    on_value:
+      - script.execute: refresh_screens
+  # Inventory for browsing (all lists alphabetized in Home Assistant)
+  - platform: homeassistant
+    id: inv_cats
+    entity_id: sensor.kitchen_inventory
+    attribute: cats
+    on_value:
+      - script.execute: refresh_screens
+  - platform: homeassistant
+    id: inv_cat_counts
+    entity_id: sensor.kitchen_inventory
+    attribute: cat_counts
+  - platform: homeassistant
+    id: inv_names
+    entity_id: sensor.kitchen_inventory
+    attribute: names
+    on_value:
+      - script.execute: refresh_screens
+  - platform: homeassistant
+    id: inv_ids
+    entity_id: sensor.kitchen_inventory
+    attribute: ids
+  - platform: homeassistant
+    id: inv_amounts
+    entity_id: sensor.kitchen_inventory
+    attribute: amounts
+    on_value:
+      - script.execute: refresh_screens
+  - platform: homeassistant
+    id: inv_units
+    entity_id: sensor.kitchen_inventory
+    attribute: units
+  - platform: homeassistant
+    id: inv_item_cats
+    entity_id: sensor.kitchen_inventory
+    attribute: item_cats
+  # Screensaver center word, settable by automations via input_text.set_value
+  - platform: homeassistant
+    id: knob_message
+    entity_id: input_text.kitchen_knob_message
+    on_value:
+      - lvgl.label.update:
+          id: ss_message
+          text: !lambda 'return id(knob_message).state;'
+
+binary_sensor:
+  # Pressing the whole knob. If presses do nothing, change inverted to false.
+  - platform: gpio
+    id: knob_button
+    pin:
+      number: GPIO41
+      inverted: true
+      mode:
+        input: true
+        pullup: true
+    filters:
+      - delayed_on_off: 20ms
+    on_click:
+      - min_length: 30ms
+        max_length: 1s
+        then:
+          - if:
+              condition:
+                lambda: 'return id(cur_page) == 6;'
+              then:
+                - script.execute: wake_screen
+              else:
+                - script.execute: knob_press
+      - min_length: 1s
+        max_length: 5s
+        then:
+          - if:
+              condition:
+                lambda: 'return id(cur_page) == 6;'
+              then:
+                - script.execute: wake_screen
+              else:
+                - script.execute: knob_long_press
+
+# Go back to the home screen after 60s idle, then dim and show the
+# screensaver after 90s idle.
+interval:
+  - interval: 10s
+    then:
+      - if:
+          condition:
+            lambda: 'return id(cur_page) != 0 && id(cur_page) != 2 && id(cur_page) != 6 && millis() - id(last_input) > 60000;'
+          then:
+            - lambda: 'id(cur_page) = 0;'
+            - lvgl.page.show: home_page
+      - if:
+          condition:
+            lambda: 'return id(cur_page) != 2 && id(cur_page) != 5 && id(cur_page) != 6 && millis() - id(last_input) > 90000;'
+          then:
+            - lambda: 'id(cur_page) = 6;'
+            - light.turn_on:
+                id: backlight
+                brightness: 35%
+            - lvgl.page.show: screensaver_page
+
+  # Spin the screensaver's two rings in opposite directions, only while it's shown
+  - interval: 80ms
+    then:
+      - if:
+          condition:
+            lambda: 'return id(cur_page) == 6;'
+          then:
+            - lambda: |-
+                id(ss_rot_outer) += 0.58f;
+                if (id(ss_rot_outer) >= 360.0f) id(ss_rot_outer) -= 360.0f;
+                id(ss_rot_inner) -= 0.80f;
+                if (id(ss_rot_inner) < 0.0f) id(ss_rot_inner) += 360.0f;
+                uint16_t ro = (uint16_t) id(ss_rot_outer);
+                uint16_t ri = (uint16_t) id(ss_rot_inner);
+                lv_arc_set_rotation(id(ss_arc_outer_1), ro);
+                lv_arc_set_rotation(id(ss_arc_outer_2), ro);
+                lv_arc_set_rotation(id(ss_arc_outer_3), ro);
+                lv_arc_set_rotation(id(ss_arc_outer_4), ro);
+                lv_arc_set_rotation(id(ss_arc_inner_1), ri);
+                lv_arc_set_rotation(id(ss_arc_inner_2), ri);
+                lv_arc_set_rotation(id(ss_arc_inner_3), ri);
+
+# ---------------- Behavior ----------------
+script:
+  # Keep selections in range and redraw every screen
+  - id: refresh_screens
+    then:
+      - lambda: |-
+          int n = kt_count(id(use_soon_ids).state);
+          if (id(idx) >= n) id(idx) = n > 0 ? n - 1 : 0;
+          int m = kt_menu_len(id(inv_cats).state);
+          if (id(menu_idx) >= m) id(menu_idx) = m - 1;
+          int start, len;
+          kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), start, len);
+          if (id(item_idx) > len) id(item_idx) = len;
+      # Home
+      - lvgl.label.update:
+          id: home_count
+          text: !lambda 'return std::to_string(kt_count(id(use_soon_ids).state));'
+      - lvgl.label.update:
+          id: home_tonight
+          text: !lambda |-
+            std::string t = id(tonight).state;
+            return t.empty() ? std::string("Nothing planned") : t;
+      - lvgl.arc.update:
+          id: home_arc
+          value: !lambda 'return std::min(kt_count(id(use_soon_ids).state), 10);'
+      # Use-soon list
+      - lvgl.label.update:
+          id: list_header
+          text: !lambda |-
+            int n = kt_count(id(use_soon_ids).state);
+            if (n == 0) return std::string("ALL CLEAR");
+            return "USE SOON  " + std::to_string(id(idx) + 1) + "/" + std::to_string(n);
+      - lvgl.label.update:
+          id: list_name
+          text: !lambda |-
+            std::string s = kt_part(id(use_soon_names).state, id(idx));
+            return s.empty() ? std::string("Nothing to use up") : s;
+      - lvgl.label.update:
+          id: list_when
+          text: !lambda 'return kt_when(kt_part(id(use_soon_days).state, id(idx)));'
+      - lvgl.label.update:
+          id: list_hint
+          text: !lambda |-
+            return kt_count(id(use_soon_ids).state) > 0 ? std::string("Press: Use One") : std::string("Turn left to go back");
+      # Browse menu (5 visible rows around the selection): ring shows only
+      # the current entry's own segment, not a cumulative fill.
+      - lvgl.arc.update:
+          id: mn_arc
+          value: 1
+          start_angle: !lambda |-
+            float seg = 360.0f / std::max(1, kt_menu_len(id(inv_cats).state));
+            return (int) (id(menu_idx) * seg);
+          end_angle: !lambda |-
+            float seg = 360.0f / std::max(1, kt_menu_len(id(inv_cats).state));
+            return (int) ((id(menu_idx) + 1) * seg);
+      - lvgl.label.update:
+          id: mn_m2
+          text: !lambda 'return kt_menu_text(id(menu_idx) - 2, kt_count(id(use_soon_ids).state), id(inv_cats).state, id(inv_cat_counts).state);'
+      - lvgl.label.update:
+          id: mn_m1
+          text: !lambda 'return kt_menu_text(id(menu_idx) - 1, kt_count(id(use_soon_ids).state), id(inv_cats).state, id(inv_cat_counts).state);'
+      - lvgl.label.update:
+          id: mn_sel
+          text: !lambda 'return kt_menu_text(id(menu_idx), kt_count(id(use_soon_ids).state), id(inv_cats).state, id(inv_cat_counts).state);'
+      - lvgl.label.update:
+          id: mn_p1
+          text: !lambda 'return kt_menu_text(id(menu_idx) + 1, kt_count(id(use_soon_ids).state), id(inv_cats).state, id(inv_cat_counts).state);'
+      - lvgl.label.update:
+          id: mn_p2
+          text: !lambda 'return kt_menu_text(id(menu_idx) + 2, kt_count(id(use_soon_ids).state), id(inv_cats).state, id(inv_cat_counts).state);'
+      # Items in the open category: ring shows only the current item's own
+      # segment (N equal slices for N entries), not a cumulative fill.
+      - lvgl.arc.update:
+          id: it_arc
+          value: 1
+          start_angle: !lambda |-
+            int st, ln; kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), st, ln);
+            float seg = 360.0f / std::max(1, ln + 1);
+            return (int) (id(item_idx) * seg);
+          end_angle: !lambda |-
+            int st, ln; kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), st, ln);
+            float seg = 360.0f / std::max(1, ln + 1);
+            return (int) ((id(item_idx) + 1) * seg);
+      - lvgl.label.update:
+          id: lo_icon
+          text: !lambda |-
+            if (id(cur_cat) != "Leftovers") return std::string("");
+            int st, ln; kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), st, ln);
+            if (id(item_idx) < 1 || id(item_idx) > ln || st < 0) return std::string("");
+            return kt_leftover_icon(kt_part(id(inv_names).state, st + id(item_idx) - 1));
+      - lvgl.label.update:
+          id: lo_name
+          text: !lambda |-
+            if (id(item_idx) == 0) return kt_back();
+            int st, ln; kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), st, ln);
+            if (id(item_idx) < 1 || id(item_idx) > ln || st < 0) return std::string("");
+            return kt_part(id(inv_names).state, st + id(item_idx) - 1);
+      - lvgl.label.update:
+          id: lo_chip
+          hidden: !lambda |-
+            if (id(item_idx) == 0) return true;
+            int st, ln; kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), st, ln);
+            return id(item_idx) < 1 || id(item_idx) > ln || st < 0;
+          text: !lambda |-
+            if (id(item_idx) == 0) return std::string("");
+            int st, ln; kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), st, ln);
+            if (id(item_idx) < 1 || id(item_idx) > ln || st < 0) return std::string("");
+            std::string amt = kt_part(id(inv_amounts).state, st + id(item_idx) - 1);
+            std::string unit = kt_part(id(inv_units).state, st + id(item_idx) - 1);
+            return unit.empty() ? amt : (amt + " " + unit);
+      - lvgl.label.update:
+          id: it_header
+          text: !lambda 'return kt_upper(id(cur_cat));'
+      - lvgl.label.update:
+          id: it_hint
+          text: !lambda |-
+            return id(item_idx) == 0 ? std::string("Press: go back") : std::string("Press: Use One");
+
+  # Wake from the screensaver: this input is "wake up", not a real action
+  - id: wake_screen
+    then:
+      - lambda: |-
+          id(last_input) = millis();
+          id(cur_page) = 0;
+      - light.turn_on:
+          id: backlight
+          brightness: 80%
+      - lvgl.page.show: home_page
+
+  - id: knob_turn
+    parameters:
+      dir: int
+    then:
+      - lambda: |-
+          id(last_input) = millis();
+          switch (id(cur_page)) {
+            case 0:  // any turn on home opens the menu on "Use soon"
+              id(menu_idx) = 1; id(cur_page) = 3; break;
+            case 1: {  // use-soon list; turning left past the first item goes back to the menu
+              int n = kt_count(id(use_soon_ids).state);
+              int next = id(idx) + dir;
+              if (next < 0) { id(cur_page) = 3; id(menu_idx) = 1; }
+              else if (next < n) id(idx) = next;
+              break;
+            }
+            case 3: {
+              int m = kt_menu_len(id(inv_cats).state);
+              id(menu_idx) = std::max(0, std::min(m - 1, id(menu_idx) + dir));
+              break;
+            }
+            case 4: {
+              int st, ln;
+              kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), st, ln);
+              id(item_idx) = std::max(0, std::min(ln, id(item_idx) + dir));
+              break;
+            }
+            case 5:  // confirm screen; any turn cancels
+              id(cur_page) = id(return_page);
+              break;
+          }
+      - script.execute: refresh_screens
+      - script.execute: show_current_page
+
+  - id: show_current_page
+    then:
+      - if:
+          condition:
+            lambda: 'return id(cur_page) == 0;'
+          then:
+            - lvgl.page.show: home_page
+      - if:
+          condition:
+            lambda: 'return id(cur_page) == 1;'
+          then:
+            - lvgl.page.show: list_page
+      - if:
+          condition:
+            lambda: 'return id(cur_page) == 3;'
+          then:
+            - lvgl.page.show: menu_page
+      - if:
+          condition:
+            lambda: 'return id(cur_page) == 4;'
+          then:
+            - lvgl.page.show: items_page
+
+  # Long press: only does something for a Condiment being viewed (list or items
+  # page). Shows a confirm screen before finishing off whatever's opened.
+  - id: knob_long_press
+    mode: single
+    then:
+      - lambda: |-
+          id(last_input) = millis();
+          std::string pid = "";
+          std::string pname = "";
+          int rp = id(cur_page);
+          switch (id(cur_page)) {
+            case 1:
+              if (kt_count(id(use_soon_ids).state) > 0) {
+                pid = kt_part(id(use_soon_ids).state, id(idx));
+                pname = kt_part(id(use_soon_names).state, id(idx));
+              }
+              break;
+            case 4: {
+              int st, ln;
+              kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), st, ln);
+              if (st >= 0 && id(item_idx) >= 1 && id(item_idx) <= ln) {
+                int k = st + id(item_idx) - 1;
+                pid = kt_part(id(inv_ids).state, k);
+                pname = kt_part(id(inv_names).state, k);
+              }
+              break;
+            }
+          }
+          bool is_condiment = !pid.empty() &&
+            kt_in_category(id(inv_ids).state, id(inv_item_cats).state, id(inv_cats).state, pid, "Condiments");
+          if (is_condiment) {
+            id(pending_id) = pid;
+            id(pending_name) = pname;
+            id(pending_action) = "consume_opened";
+            id(return_page) = rp;
+            id(cur_page) = 5;
+          }
+      - if:
+          condition:
+            lambda: 'return id(cur_page) == 5;'
+          then:
+            - lvgl.label.update:
+                id: confirm_name
+                text: !lambda 'return id(pending_name);'
+            - lvgl.page.show: confirm_page
+
+  # Press: home -> menu; menu -> open the row; list rows -> use one (or, for a
+  # Condiment, open it; on the confirm screen, press finishes off what's opened)
+  - id: knob_press
+    mode: single
+    then:
+      - lambda: |-
+          id(last_input) = millis();
+          if (id(cur_page) != 5) id(pending_id) = "";
+          switch (id(cur_page)) {
+            case 0:
+              id(menu_idx) = 1; id(cur_page) = 3; break;
+            case 1:
+              if (kt_count(id(use_soon_ids).state) > 0) {
+                id(pending_id) = kt_part(id(use_soon_ids).state, id(idx));
+                id(pending_name) = kt_part(id(use_soon_names).state, id(idx));
+                bool is_condiment = kt_in_category(id(inv_ids).state, id(inv_item_cats).state,
+                                                    id(inv_cats).state, id(pending_id), "Condiments");
+                if (is_condiment) {
+                  id(pending_action) = "open";
+                } else {
+                  id(pending_action) = "use";
+                  int k = kt_index_of(id(inv_ids).state, id(pending_id));
+                  id(pending_left) = k >= 0 ? kt_left_after_one(kt_part(id(inv_amounts).state, k)) : std::string("");
+                }
+                id(return_page) = 1;
+              }
+              break;
+            case 3:
+              if (id(menu_idx) == 0) { id(cur_page) = 0; }
+              else if (id(menu_idx) == 1) { id(idx) = 0; id(cur_page) = 1; }
+              else {
+                id(cur_cat) = kt_part(id(inv_cats).state, id(menu_idx) - 2);
+                int st, ln;
+                kt_cat_range(id(inv_item_cats).state, id(menu_idx) - 2, st, ln);
+                id(item_idx) = ln > 0 ? 1 : 0;
+                id(cur_page) = 4;
+              }
+              break;
+            case 4:
+              if (id(item_idx) == 0) { id(cur_page) = 3; }
+              else {
+                int st, ln;
+                kt_cat_range(id(inv_item_cats).state, kt_index_of(id(inv_cats).state, id(cur_cat)), st, ln);
+                if (st >= 0 && id(item_idx) <= ln) {
+                  int k = st + id(item_idx) - 1;
+                  id(pending_id) = kt_part(id(inv_ids).state, k);
+                  id(pending_name) = kt_part(id(inv_names).state, k);
+                  bool is_condiment = kt_in_category(id(inv_ids).state, id(inv_item_cats).state,
+                                                      id(inv_cats).state, id(pending_id), "Condiments");
+                  if (is_condiment) {
+                    id(pending_action) = "open";
+                  } else {
+                    id(pending_action) = "use";
+                    id(pending_left) = kt_left_after_one(kt_part(id(inv_amounts).state, k));
+                  }
+                  id(return_page) = 4;
+                }
+              }
+              break;
+          }
+      - if:
+          condition:
+            lambda: 'return !id(pending_id).empty() && id(pending_action) == std::string("open");'
+          then:
+            - homeassistant.action:
+                action: script.kitchen_open_one
+                data_template:
+                  product_id: "{{ pid }}"
+                variables:
+                  pid: 'return id(pending_id);'
+            - lambda: 'id(pending_left) = std::string("");'
+            - script.execute: confirm
+      - if:
+          condition:
+            lambda: 'return !id(pending_id).empty() && id(pending_action) == std::string("consume_opened");'
+          then:
+            - homeassistant.action:
+                action: script.kitchen_consume_opened
+                data_template:
+                  product_id: "{{ pid }}"
+                variables:
+                  pid: 'return id(pending_id);'
+            - lambda: 'id(pending_left) = std::string("");'
+            - script.execute: confirm
+      - if:
+          condition:
+            lambda: 'return !id(pending_id).empty() && id(pending_action) == std::string("use");'
+          then:
+            - homeassistant.action:
+                action: script.kitchen_use_one
+                data_template:
+                  product_id: "{{ pid }}"
+                variables:
+                  pid: 'return id(pending_id);'
+            - script.execute: confirm
+      - if:
+          condition:
+            lambda: 'return id(pending_id).empty();'
+          then:
+            - script.execute: refresh_screens
+            - script.execute: show_current_page
+
+  # Green confirmation screen for 2 seconds, then back where you were
+  - id: confirm
+    mode: restart
+    then:
+      - lambda: 'id(cur_page) = 2;'
+      - lvgl.label.update:
+          id: done_title
+          text: !lambda |-
+            if (id(pending_action) == std::string("open")) return std::string("Opened");
+            if (id(pending_action) == std::string("consume_opened")) return std::string("Finished off");
+            return std::string("Used one");
+      - lvgl.label.update:
+          id: done_name
+          text: !lambda 'return id(pending_name);'
+      - lvgl.label.update:
+          id: done_left
+          text: !lambda 'return id(pending_left);'
+      - lvgl.page.show: done_page
+      - light.turn_on:
+          id: led_ring
+          red: 25%
+          green: 65%
+          blue: 34%
+          brightness: 70%
+      - delay: 2s
+      - lambda: 'id(cur_page) = id(return_page);'
+      - script.execute: refresh_screens
+      - script.execute: show_current_page
+      - script.execute: led_update
+
+  # Amber ring when something expires within 2 days, off otherwise
+  - id: led_update
+    then:
+      - if:
+          condition:
+            lambda: 'return id(urgent).state > 0;'
+          then:
+            - light.turn_on:
+                id: led_ring
+                red: 94%
+                green: 54%
+                blue: 18%
+                brightness: 60%
+          else:
+            - light.turn_off: led_ring
+
+# ---------------- Leftovers icon font (Material Design Icons, just the glyphs we use) ----------------
+font:
+  - file: "fonts/materialdesignicons-webfont.ttf"
+    id: mdi_icons
+    size: 54
+    bpp: 4
+    glyphs:
+      - "\U000F0762"  # taco
+      - "\U000F0409"  # pizza
+      - "\U000F0685"  # hamburger
+      - "\U000F117E"  # noodles
+      - "\U000F065A"  # pot-steam
+      - "\U000F0617"  # bowl-mix
+      - "\U000F141F"  # food-drumstick
+      - "\U000F023A"  # fish
+      - "\U000F010F"  # carrot
+      - "\U000F0A70"  # silverware-fork-knife (fallback)
+
+# ---------------- Screens ----------------
+lvgl:
+  displays: knob_display
+  touchscreens: knob_touch
+  bg_color: 0x0E0E0E
+  pages:
+    - id: home_page
+      bg_color: 0x0E0E0E
+      widgets:
+        - arc:
+            id: home_arc
+            align: CENTER
+            width: 230
+            height: 230
+            rotation: 270
+            start_angle: 0
+            end_angle: 360
+            min_value: 0
+            max_value: 10
+            value: 0
+            adjustable: false
+            arc_color: 0x2B2B2B
+            arc_width: 8
+            indicator:
+              arc_color: 0xF08A2E
+              arc_width: 8
+            knob:
+              bg_opa: TRANSP
+        - label:
+            align: CENTER
+            y: -62
+            text: "USE SOON"
+            text_font: montserrat_12
+            text_color: 0xF4B26B
+        - label:
+            id: home_count
+            align: CENTER
+            y: -26
+            text: "-"
+            text_font: montserrat_48
+            text_color: 0xFFFFFF
+        - label:
+            align: CENTER
+            y: 10
+            text: "items this week"
+            text_font: montserrat_12
+            text_color: 0xBDB6AC
+        - label:
+            align: CENTER
+            y: 38
+            text: "TONIGHT"
+            text_font: montserrat_10
+            text_color: 0x8FCB9B
+        - label:
+            id: home_tonight
+            align: CENTER
+            y: 60
+            width: 170
+            long_mode: DOT
+            text_align: CENTER
+            text: "-"
+            text_font: montserrat_16
+            text_color: 0xFFFFFF
+
+    - id: list_page
+      bg_color: 0x0E0E0E
+      widgets:
+        - label:
+            id: list_header
+            align: CENTER
+            y: -70
+            text: "USE SOON"
+            text_font: montserrat_12
+            text_color: 0xF4B26B
+        - label:
+            id: list_name
+            align: CENTER
+            y: -28
+            width: 180
+            long_mode: WRAP
+            text_align: CENTER
+            text: "-"
+            text_font: montserrat_22
+            text_color: 0xFFFFFF
+        - label:
+            id: list_when
+            align: CENTER
+            y: 18
+            text: "-"
+            text_font: montserrat_14
+            text_color: 0xFF6B5E
+        - label:
+            id: list_hint
+            align: CENTER
+            y: 58
+            text: "Press: Use One"
+            text_font: montserrat_12
+            text_color: 0xBDB6AC
+
+    # Browse menu: Back, Use soon, then categories A-Z (empty ones hidden)
+    - id: menu_page
+      bg_color: 0x0E0E0E
+      widgets:
+        - arc:
+            id: mn_arc
+            align: CENTER
+            width: 230
+            height: 230
+            rotation: 270
+            start_angle: 0
+            end_angle: 360
+            min_value: 0
+            max_value: 1
+            value: 0
+            adjustable: false
+            arc_color: 0x2B2B2B
+            arc_width: 6
+            indicator:
+              arc_color: 0xF08A2E
+              arc_width: 6
+            knob:
+              bg_opa: TRANSP
+        - label:
+            align: CENTER
+            y: -86
+            text: "BROWSE"
+            text_font: montserrat_12
+            text_color: 0xF4B26B
+        - label:
+            id: mn_m2
+            align: CENTER
+            y: -56
+            width: 170
+            long_mode: DOT
+            text_align: CENTER
+            recolor: true
+            text: ""
+            text_font: montserrat_12
+            text_color: 0x6E6760
+        - label:
+            id: mn_m1
+            align: CENTER
+            y: -30
+            width: 190
+            long_mode: DOT
+            text_align: CENTER
+            recolor: true
+            text: ""
+            text_font: montserrat_14
+            text_color: 0x9A938A
+        - label:
+            id: mn_sel
+            align: CENTER
+            y: 0
+            width: 196
+            long_mode: DOT
+            text_align: CENTER
+            recolor: true
+            text: ""
+            text_font: montserrat_18
+            text_color: 0xFFFFFF
+            bg_color: 0x2B2B2B
+            bg_opa: COVER
+            border_color: 0xF4B26B
+            border_width: 1
+            radius: 14
+            pad_top: 5
+            pad_bottom: 5
+            pad_left: 8
+            pad_right: 8
+        - label:
+            id: mn_p1
+            align: CENTER
+            y: 30
+            width: 190
+            long_mode: DOT
+            text_align: CENTER
+            recolor: true
+            text: ""
+            text_font: montserrat_14
+            text_color: 0x9A938A
+        - label:
+            id: mn_p2
+            align: CENTER
+            y: 56
+            width: 170
+            long_mode: DOT
+            text_align: CENTER
+            recolor: true
+            text: ""
+            text_font: montserrat_12
+            text_color: 0x6E6760
+        - label:
+            align: CENTER
+            y: 84
+            text: "Turn to scroll, press to open"
+            text_font: montserrat_10
+            text_color: 0x8A8278
+
+    # Items in one category: Back, then items A-Z with how many you have
+    - id: items_page
+      bg_color: 0x0E0E0E
+      widgets:
+        - arc:
+            id: it_arc
+            align: CENTER
+            width: 230
+            height: 230
+            rotation: 270
+            start_angle: 0
+            end_angle: 360
+            min_value: 0
+            max_value: 1
+            value: 0
+            adjustable: false
+            arc_color: 0x2B2B2B
+            arc_width: 6
+            indicator:
+              arc_color: 0x8FCB9B
+              arc_width: 6
+            knob:
+              bg_opa: TRANSP
+        - obj:
+            id: it_lo_box
+            align: CENTER
+            y: 0
+            width: 210
+            height: 180
+            pad_all: 0
+            bg_opa: TRANSP
+            border_width: 0
+            widgets:
+              - label:
+                  id: lo_icon
+                  align: CENTER
+                  y: -36
+                  width: 68
+                  height: 58
+                  text_align: CENTER
+                  text: ""
+                  text_font: mdi_icons
+                  text_color: 0x8FCB9B
+              - label:
+                  id: lo_name
+                  align: CENTER
+                  y: 12
+                  width: 200
+                  height: 66
+                  long_mode: DOT
+                  text_align: CENTER
+                  text: ""
+                  text_font: montserrat_24
+                  text_color: 0xFFFFFF
+              - label:
+                  id: lo_chip
+                  align: CENTER
+                  y: 56
+                  hidden: true
+                  text_align: CENTER
+                  text: ""
+                  text_font: montserrat_14
+                  text_color: 0x8FCB9B
+                  bg_color: 0x1E2B22
+                  bg_opa: COVER
+                  border_color: 0x8FCB9B
+                  border_width: 1
+                  radius: 10
+                  pad_top: 3
+                  pad_bottom: 3
+                  pad_left: 10
+                  pad_right: 10
+        - label:
+            id: it_header
+            align: CENTER
+            y: -78
+            width: 150
+            long_mode: DOT
+            text_align: CENTER
+            text: ""
+            text_font: montserrat_12
+            text_color: 0x8FCB9B
+        - label:
+            id: it_hint
+            align: CENTER
+            y: 84
+            text: "Press: Use One"
+            text_font: montserrat_10
+            text_color: 0x8A8278
+
+    - id: done_page
+      bg_color: 0x0E0E0E
+      widgets:
+        - obj:
+            align: CENTER
+            y: -38
+            width: 64
+            height: 64
+            radius: 32
+            bg_color: 0x2F5D3A
+            border_color: 0x8FCB9B
+            border_width: 3
+            widgets:
+              - label:
+                  align: CENTER
+                  text: ""
+                  text_font: montserrat_28
+                  text_color: 0xFFFFFF
+        - label:
+            id: done_title
+            align: CENTER
+            y: 14
+            text: "Used one"
+            text_font: montserrat_18
+            text_color: 0xFFFFFF
+        - label:
+            id: done_name
+            align: CENTER
+            y: 38
+            width: 180
+            long_mode: DOT
+            text_align: CENTER
+            text: ""
+            text_font: montserrat_14
+            text_color: 0xBDB6AC
+        - label:
+            id: done_left
+            align: CENTER
+            y: 58
+            text: ""
+            text_font: montserrat_12
+            text_color: 0x8FCB9B
+
+    # Condiment long-press: confirm before finishing off what's opened
+    - id: confirm_page
+      bg_color: 0x0E0E0E
+      widgets:
+        - obj:
+            align: CENTER
+            y: -38
+            width: 64
+            height: 64
+            radius: 32
+            bg_color: 0x5D3A2F
+            border_color: 0xCB8F8F
+            border_width: 3
+            widgets:
+              - label:
+                  align: CENTER
+                  text: "!"
+                  text_font: montserrat_28
+                  text_color: 0xFFFFFF
+        - label:
+            align: CENTER
+            y: 14
+            text: "Finish this off?"
+            text_font: montserrat_18
+            text_color: 0xFFFFFF
+        - label:
+            id: confirm_name
+            align: CENTER
+            y: 38
+            width: 180
+            long_mode: DOT
+            text_align: CENTER
+            text: ""
+            text_font: montserrat_14
+            text_color: 0xBDB6AC
+        - label:
+            align: CENTER
+            y: 84
+            text: "Press: confirm   Turn: cancel"
+            text_font: montserrat_10
+            text_color: 0x8A8278
+
+    # Idle screensaver: two amber rings spinning opposite directions,
+    # center word settable from Home Assistant (input_text.kitchen_knob_message)
+    - id: screensaver_page
+      bg_color: 0x000000
+      widgets:
+        - arc:
+            id: ss_arc_outer_1
+            align: CENTER
+            width: 230
+            height: 230
+            start_angle: 0
+            end_angle: 140
+            min_value: 0
+            max_value: 1
+            value: 0
+            adjustable: false
+            arc_color: 0xFF9F1C
+            arc_width: 16
+            knob:
+              bg_opa: TRANSP
+        - arc:
+            id: ss_arc_outer_2
+            align: CENTER
+            width: 230
+            height: 230
+            start_angle: 150
+            end_angle: 170
+            min_value: 0
+            max_value: 1
+            value: 0
+            adjustable: false
+            arc_color: 0xFF9F1C
+            arc_width: 16
+            knob:
+              bg_opa: TRANSP
+        - arc:
+            id: ss_arc_outer_3
+            align: CENTER
+            width: 230
+            height: 230
+            start_angle: 180
+            end_angle: 300
+            min_value: 0
+            max_value: 1
+            value: 0
+            adjustable: false
+            arc_color: 0xFF9F1C
+            arc_width: 16
+            knob:
+              bg_opa: TRANSP
+        - arc:
+            id: ss_arc_outer_4
+            align: CENTER
+            width: 230
+            height: 230
+            start_angle: 310
+            end_angle: 350
+            min_value: 0
+            max_value: 1
+            value: 0
+            adjustable: false
+            arc_color: 0xFF9F1C
+            arc_width: 16
+            knob:
+              bg_opa: TRANSP
+        - arc:
+            id: ss_arc_inner_1
+            align: CENTER
+            width: 160
+            height: 160
+            start_angle: 0
+            end_angle: 90
+            min_value: 0
+            max_value: 1
+            value: 0
+            adjustable: false
+            arc_color: 0xC9631A
+            arc_width: 7
+            knob:
+              bg_opa: TRANSP
+        - arc:
+            id: ss_arc_inner_2
+            align: CENTER
+            width: 160
+            height: 160
+            start_angle: 105
+            end_angle: 230
+            min_value: 0
+            max_value: 1
+            value: 0
+            adjustable: false
+            arc_color: 0xC9631A
+            arc_width: 7
+            knob:
+              bg_opa: TRANSP
+        - arc:
+            id: ss_arc_inner_3
+            align: CENTER
+            width: 160
+            height: 160
+            start_angle: 245
+            end_angle: 335
+            min_value: 0
+            max_value: 1
+            value: 0
+            adjustable: false
+            arc_color: 0xC9631A
+            arc_width: 7
+            knob:
+              bg_opa: TRANSP
+        - label:
+            id: ss_message
+            align: CENTER
+            text: "KITCHEN"
+            text_font: montserrat_12
+            text_color: 0xFF9F1C

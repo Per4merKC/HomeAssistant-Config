@@ -21,8 +21,16 @@ condition:
       }}
 action:
   - variables:
-      bp_top: "{{ states('sensor.withings_systolic_blood_pressure_mmhg_john') | float | round(1) }}"
-      bp_bottom: "{{ states('sensor.withings_diastolic_blood_pressure_mmhg_john') | float | round(1) }}"
+      # Entity names do not reflect Home Assistant's selected display units.
+      bp_top: >-
+        {% set reading = states('sensor.withings_systolic_blood_pressure_mmhg_john') | float %}
+        {% set unit = state_attr('sensor.withings_systolic_blood_pressure_mmhg_john', 'unit_of_measurement') %}
+        {{ (reading * 25.4 if unit == 'inHg' else reading) | round(1) }}
+      # Entity names do not reflect Home Assistant's selected display units.
+      bp_bottom: >-
+        {% set reading = states('sensor.withings_diastolic_blood_pressure_mmhg_john') | float %}
+        {% set unit = state_attr('sensor.withings_diastolic_blood_pressure_mmhg_john', 'unit_of_measurement') %}
+        {{ (reading * 25.4 if unit == 'inHg' else reading) | round(1) }}
       bp_top_display: "{{ bp_top | round(0) | int }}"
       bp_bottom_display: "{{ bp_bottom | round(0) | int }}"
 
@@ -52,12 +60,18 @@ action:
       task_id: CC03B5CF-2E22-4EA1-BACF-63D333FC74D9
 
   # 3. ALWAYS: Generate Dynamic AI Report via Gemini
+  - variables:
+      gemini_response: {}
+      fallback_announcement: >-
+        John, your blood pressure reading is {{ bp_top_display }} over {{ bp_bottom_display }} millimeters of mercury.
+
   - service: conversation.process
+    continue_on_error: true
     data:
       agent_id: conversation.google_generative_ai
       text: >-
         John Edmonds just synced his blood pressure.
-        Reading: {{ bp_top_display }} over {{ bp_bottom_display }}.
+        Reading: {{ bp_top_display }} over {{ bp_bottom_display }} millimeters of mercury.
         Act as a crisp, efficient medical bay AI on a spaceship.
         Provide a one-sentence verbal status update.
         Be technical, sci-fi, and humorous. No emojis. Use whole numbers only; no decimals.
@@ -68,6 +82,16 @@ action:
   # 4. ALWAYS: Voice Announcement via Smart Notifications
   - service: script.alexa_smart_notifications
     data:
-      message: "{{ gemini_response.response.speech.plain.speech }}"
+      message: >-
+        {% set result = gemini_response.get('response', {}) if gemini_response is mapping else {} %}
+        {% set speech = result.get('speech', {}) if result is mapping else {} %}
+        {% set plain = speech.get('plain', {}) if speech is mapping else {} %}
+        {% set spoken = plain.get('speech', '') if plain is mapping else '' %}
+        {% if result is mapping and result.get('response_type') != 'error'
+              and spoken is string and spoken | trim != '' %}
+          {{ spoken | trim }}
+        {% else %}
+          {{ fallback_announcement }}
+        {% endif %}
       priority: "Normal"
       target: "bathroom"

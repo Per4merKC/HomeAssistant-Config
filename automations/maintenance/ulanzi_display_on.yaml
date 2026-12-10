@@ -1,7 +1,7 @@
 ---
 id: "00056"
 alias: Ulanzi Display On
-description: "Turn on the Ulanzi display"
+description: "Turn on the Ulanzi display and the DCA-1 LED"
 mode: single
 trigger:
   - platform: state
@@ -19,4 +19,6 @@ condition:
 action:
   - service: light.turn_on
     target:
-      entity_id: light.living_room_awtrix_ng_matrix
+      entity_id:
+        - light.living_room_awtrix_ng_matrix
+        - light.dca_1_led

@@ -1,7 +1,7 @@
 ---
 id: "00055"
 alias: Ulanzi Display Off
-description: "Turn off the Ulanzi display"
+description: "Turn off the Ulanzi display and the DCA-1 LED"
 mode: single
 trigger:
   - platform: state
@@ -20,4 +20,6 @@ condition:
 action:
   - service: light.turn_off
     target:
-      entity_id: light.living_room_awtrix_ng_matrix
+      entity_id:
+        - light.living_room_awtrix_ng_matrix
+        - light.dca_1_led

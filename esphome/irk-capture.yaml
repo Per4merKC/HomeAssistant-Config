@@ -1,0 +1,43 @@
+# Throwaway tool: captures a device's Bluetooth Identity Resolving Key (IRK)
+# for Home Assistant's "Private BLE Device" integration. Not a permanent
+# fixture - re-flash this ESP32 with something else once you're done.
+# https://github.com/DerekSeaman/irk-capture
+
+substitutions:
+  name: irk-capture
+  friendly_name: IRK Capture
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret esphome_encryption_key
+
+ota:
+  - platform: esphome
+    encryption:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "IRK Capture Setup"
+    password: !secret ap_password
+
+captive_portal:
+
+packages:
+  device:
+    url: https://github.com/DerekSeaman/irk-capture
+    ref: main
+    file: ESPHome Devices/irk-capture-base.yaml
+    refresh: always

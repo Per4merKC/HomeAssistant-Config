@@ -1,0 +1,17 @@
+---
+sensor:
+  - name: "Ficus Tree Moisture Floor"
+    unique_id: ficus_tree_moisture_floor
+    icon: mdi:water-percent-alert
+    unit_of_measurement: "%"
+    state: >-
+      {% set dormant = states('sensor.ficus_tree_temperature') | float(99) < 60 %}
+      {{ 10 if dormant else 15 }}
+
+  - name: "Philodendron Moisture Floor"
+    unique_id: philodendron_moisture_floor
+    icon: mdi:water-percent-alert
+    unit_of_measurement: "%"
+    state: >-
+      {% set dormant = states('sensor.philodendron_temperature') | float(99) < 65 %}
+      {{ 12 if dormant else 20 }}

@@ -36,7 +36,13 @@ action:
     data:
       task_id: 3CA3C6B2-728C-420C-A558-5717A8AE7E43
 
+  - variables:
+      gemini_res: {}
+      fallback_announcement: >-
+        John, your temperature reading is {{ current_temp_display }} degrees Fahrenheit.
+
   - service: conversation.process
+    continue_on_error: true
     data:
       agent_id: conversation.google_generative_ai
       text: >-
@@ -47,6 +53,16 @@ action:
 
   - service: script.alexa_smart_notifications
     data:
-      message: "{{ gemini_res.response.speech.plain.speech }}"
+      message: >-
+        {% set result = gemini_res.get('response', {}) if gemini_res is mapping else {} %}
+        {% set speech = result.get('speech', {}) if result is mapping else {} %}
+        {% set plain = speech.get('plain', {}) if speech is mapping else {} %}
+        {% set spoken = plain.get('speech', '') if plain is mapping else '' %}
+        {% if result is mapping and result.get('response_type') != 'error'
+              and spoken is string and spoken | trim != '' %}
+          {{ spoken | trim }}
+        {% else %}
+          {{ fallback_announcement }}
+        {% endif %}
       priority: "Normal"
       target: "bathroom"

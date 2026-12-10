@@ -47,7 +47,13 @@ action:
       task_id: 5632C6E6-8AB4-4F11-B240-23282D958E4D
 
   # 3. ALWAYS: Generate Dynamic AI Report via Gemini
+  - variables:
+      gemini_response: {}
+      fallback_announcement: >-
+        John, your weight reading is {{ current_w_display }} pounds. {% if weight_delta_display < 0 %}Down {{ weight_delta_display | abs }} pounds since the previous reading.{% elif weight_delta_display > 0 %}Up {{ weight_delta_display }} pounds since the previous reading.{% else %}No change to the nearest pound since the previous reading.{% endif %}
+
   - service: conversation.process
+    continue_on_error: true
     data:
       agent_id: conversation.google_generative_ai
       text: >
@@ -61,6 +67,16 @@ action:
   # 4. ALWAYS: Voice Announcement via Smart Notifications
   - service: script.alexa_smart_notifications
     data:
-      message: "{{ gemini_response.response.speech.plain.speech }}"
+      message: >-
+        {% set result = gemini_response.get('response', {}) if gemini_response is mapping else {} %}
+        {% set speech = result.get('speech', {}) if result is mapping else {} %}
+        {% set plain = speech.get('plain', {}) if speech is mapping else {} %}
+        {% set spoken = plain.get('speech', '') if plain is mapping else '' %}
+        {% if result is mapping and result.get('response_type') != 'error'
+              and spoken is string and spoken | trim != '' %}
+          {{ spoken | trim }}
+        {% else %}
+          {{ fallback_announcement }}
+        {% endif %}
       priority: "Normal"
       target: "bathroom"

@@ -1,0 +1,749 @@
+# Kitchen Tracker - Home Assistant package
+# Put this file in /config/packages/ (see README.md, step 2).
+#
+# Entity names below are the integration defaults. If yours differ,
+# find-and-replace them in this file:
+#   binary_sensor.grocy_expiring_products   (Grocy, HACS integration)
+#   binary_sensor.grocy_expired_products    (Grocy, HACS integration)
+#   sensor.grocy_stock                      (Grocy, HACS integration)
+#   calendar.mealie_dinner                  (Mealie, built-in integration)
+#   todo.mealie_shopping_list               (Mealie, one per shopping list)
+
+template:
+  # ---------------------------------------------------------------
+  # Use soon: expired + expiring items from Grocy, soonest first.
+  # The knob reads the pipe-separated names/days/ids attributes.
+  # ---------------------------------------------------------------
+  - triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.grocy_expiring_products
+          - binary_sensor.grocy_expired_products
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - variables:
+          items: >
+            {% set ns = namespace(out=[]) %}
+            {% set today = strptime(now().strftime('%Y-%m-%d'), '%Y-%m-%d') %}
+            {% set src = (state_attr('binary_sensor.grocy_expired_products', 'expired_products') or [])
+                       + (state_attr('binary_sensor.grocy_expiring_products', 'expiring_products') or []) %}
+            {% for p in src %}
+              {% set bbd = strptime((p.best_before_date | string)[:10], '%Y-%m-%d', none) %}
+              {% set d = (bbd - today).days if bbd is not none else 99 %}
+              {% set ns.out = ns.out + [{'id': p.id, 'name': (p.name | string | replace('|', '/')), 'days': d}] %}
+            {% endfor %}
+            {{ ns.out | sort(attribute='days') }}
+    sensor:
+      - name: Kitchen use soon
+        unique_id: kitchen_use_soon
+        icon: mdi:clock-alert-outline
+        state: "{{ items | count }}"
+        attributes:
+          # For the dashboard
+          items: "{{ items[:12] }}"
+          # For the knob (max 12 items, pipe-separated)
+          names: "{{ items[:12] | map(attribute='name') | join('|') }}"
+          days: "{{ items[:12] | map(attribute='days') | join('|') }}"
+          ids: "{{ items[:12] | map(attribute='id') | join('|') }}"
+          # Items due within 2 days or already expired (drives the LED ring)
+          urgent: "{{ items | selectattr('days', 'le', 2) | list | count }}"
+
+  # ---------------------------------------------------------------
+  # Tonight's dinner (plus sides) and the next 7 days of every meal type,
+  # from Mealie's calendars (one calendar per meal type)
+  # ---------------------------------------------------------------
+  - triggers:
+      - trigger: state
+        entity_id:
+          - calendar.mealie_breakfast
+          - calendar.mealie_lunch
+          - calendar.mealie_dinner
+          - calendar.mealie_side
+          - calendar.kitchen_mealie_dessert
+          - calendar.kitchen_mealie_drink
+          - calendar.kitchen_mealie_snack
+      - trigger: time_pattern
+        minutes: "/30"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - action: calendar.get_events
+        target:
+          entity_id:
+            - calendar.mealie_breakfast
+            - calendar.mealie_lunch
+            - calendar.mealie_dinner
+            - calendar.mealie_side
+            - calendar.kitchen_mealie_dessert
+            - calendar.kitchen_mealie_drink
+            - calendar.kitchen_mealie_snack
+        data:
+          start_date_time: "{{ today_at('00:00') }}"
+          duration:
+            days: 7
+        response_variable: plan
+      - variables:
+          # One list of all meals, each tagged with its type, in day + meal order
+          events: >
+            {% set order = ['breakfast', 'lunch', 'dinner', 'side', 'dessert', 'drink', 'snack'] %}
+            {% set ns = namespace(out=[]) %}
+            {% for cal, r in plan.items() %}
+              {% set kind = cal.split('_')[-1] %}
+              {% for e in r.events | default([]) %}
+                {% set ns.out = ns.out + [{'start': e.start[:10], 'summary': e.summary, 'kind': kind,
+                                           'rank': e.start[:10] ~ '-' ~ (order.index(kind) if kind in order else 9)}] %}
+              {% endfor %}
+            {% endfor %}
+            {{ ns.out | sort(attribute='rank') }}
+    sensor:
+      - name: Kitchen tonight
+        unique_id: kitchen_tonight
+        icon: mdi:silverware-fork-knife
+        state: >
+          {% set today = now().strftime('%Y-%m-%d') %}
+          {% set t = events | selectattr('start', 'eq', today) | selectattr('kind', 'in', ['dinner', 'side']) | map(attribute='summary') | list %}
+          {{ (t | join(' + ') if t else 'Nothing planned')[:250] }}
+      - name: Kitchen week plan
+        unique_id: kitchen_week_plan
+        icon: mdi:calendar-week
+        state: "{{ events | count }}"
+        attributes:
+          # Grouped by day: [{day: MON, date: 2026-11-23, items: [{kind: dinner, meal: ...}]}]
+          days: >
+            {% set ns = namespace(out=[], cur=none, items=[]) %}
+            {% for e in events %}
+              {% if e.start != ns.cur %}
+                {% if ns.cur is not none %}
+                  {% set ns.out = ns.out + [{'date': ns.cur, 'day': strptime(ns.cur, '%Y-%m-%d').strftime('%a') | upper, 'items': ns.items}] %}
+                {% endif %}
+                {% set ns.cur = e.start %}
+                {% set ns.items = [] %}
+              {% endif %}
+              {% set ns.items = ns.items + [{'kind': e.kind, 'meal': e.summary}] %}
+            {% endfor %}
+            {% if ns.cur is not none %}
+              {% set ns.out = ns.out + [{'date': ns.cur, 'day': strptime(ns.cur, '%Y-%m-%d').strftime('%a') | upper, 'items': ns.items}] %}
+            {% endif %}
+            {{ ns.out }}
+
+  # ---------------------------------------------------------------
+  # Inventory for browsing on the knob: every in-stock item, sorted by
+  # category name then item name (A-Z). Category names match the Grocy
+  # product group IDs below; items without a group go in "Uncategorized".
+  # ---------------------------------------------------------------
+  - triggers:
+      - trigger: state
+        entity_id: sensor.grocy_stock
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: event_template_reloaded
+    actions:
+      - action: rest_command.grocy_product_groups
+        response_variable: product_groups_resp
+        continue_on_error: true
+      - variables:
+          product_groups_raw: "{{ product_groups_resp.content | default('[]', true) }}"
+          product_groups: "{{ product_groups_raw | from_json if product_groups_raw is string else product_groups_raw }}"
+          # Category names straight from Grocy's own product groups - any group
+          # you add there shows up here automatically, no editing needed.
+          groups_by_id: >-
+            {{ dict(zip(product_groups | map(attribute='id') | list,
+                        product_groups | map(attribute='name') | list)) }}
+      - variables:
+          inv: >
+            {% set ns = namespace(out=[]) %}
+            {% for p in state_attr('sensor.grocy_stock', 'products') | default([], true) %}
+              {% set amt = p.available_amount | float(0) %}
+              {% if amt > 0 %}
+                {% set qu = p.quantity_unit_stock %}
+                {% set u = [qu.name, qu.name_plural] if qu else ['', ''] %}
+                {% set ns.out = ns.out + [{
+                  'cat': groups_by_id.get(p.product_group_id | int(0), 'Uncategorized'),
+                  'name': p.name | string | replace('|', '/') | replace('#', ''),
+                  'id': p.id,
+                  'amt': (amt | int) if amt == (amt | int) else (amt | round(1)),
+                  'unit': (u[0] if amt == 1 else u[1])}] %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.out | sort(attribute='name') | sort(attribute='cat') }}
+          cat_list: "{{ inv | map(attribute='cat') | unique | list }}"
+    sensor:
+      - name: Kitchen inventory
+        unique_id: kitchen_inventory
+        icon: mdi:format-list-bulleted
+        state: "{{ inv | count }}"
+        attributes:
+          # For the knob (pipe-separated, max 150 items)
+          cats: "{{ cat_list | join('|') }}"
+          cat_counts: >
+            {% set ns = namespace(out=[]) %}
+            {% for c in cat_list %}{% set ns.out = ns.out + [inv | selectattr('cat', 'eq', c) | list | count] %}{% endfor %}
+            {{ ns.out | join('|') }}
+          names: "{{ inv[:150] | map(attribute='name') | join('|') }}"
+          ids: "{{ inv[:150] | map(attribute='id') | join('|') }}"
+          amounts: "{{ inv[:150] | map(attribute='amt') | join('|') }}"
+          units: "{{ inv[:150] | map(attribute='unit') | join('|') }}"
+          item_cats: >
+            {% set ns = namespace(out=[]) %}
+            {% for i in inv[:150] %}{% set ns.out = ns.out + [cat_list.index(i.cat)] %}{% endfor %}
+            {{ ns.out | join('|') }}
+
+  # ---------------------------------------------------------------
+  # Item counts per Grocy product group (category tiles).
+  # Change the numbers to your Grocy product group IDs:
+  # Grocy > Manage master data > Product groups > edit a group;
+  # the ID is the number at the end of the page address.
+  # ---------------------------------------------------------------
+  - sensor:
+      - name: Kitchen categories
+        unique_id: kitchen_categories
+        icon: mdi:fridge-outline
+        state: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | count }}"
+        attributes:
+          produce: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | selectattr('product_group_id', 'eq', 1) | list | count }}"
+          dairy: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | selectattr('product_group_id', 'eq', 2) | list | count }}"
+          meat: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | selectattr('product_group_id', 'eq', 3) | list | count }}"
+          pantry: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | selectattr('product_group_id', 'eq', 4) | list | count }}"
+          snacks: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | selectattr('product_group_id', 'eq', 5) | list | count }}"
+          frozen: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | selectattr('product_group_id', 'eq', 6) | list | count }}"
+          beverages: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | selectattr('product_group_id', 'eq', 7) | list | count }}"
+          other: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | selectattr('product_group_id', 'eq', 8) | list | count }}"
+          condiments: "{{ state_attr('sensor.grocy_stock', 'products') | default([], true) | selectattr('product_group_id', 'eq', 9) | list | count }}"
+
+  # ---------------------------------------------------------------
+  # Queue of AI recipe-match suggestions below the confidence cutoff.
+  # Holds its own list across restarts by reading its own last attribute
+  # value (self-referencing) - items are added by the kitchen_mealie_cooked_watcher
+  # automation (event: kitchen_review_flag) and removed by kitchen_resolve_review
+  # (event: kitchen_review_resolve). Dashboard-only (not read by the knob),
+  # so this one holds real objects in its attribute, not a pipe-list.
+  # ---------------------------------------------------------------
+  - trigger:
+      - trigger: event
+        event_type: kitchen_review_flag
+      - trigger: event
+        event_type: kitchen_review_resolve
+      - trigger: homeassistant
+        event: start
+    variables:
+      current_items: "{{ state_attr('sensor.kitchen_pending_reviews', 'items') | default([], true) }}"
+      new_items: >-
+        {% if trigger.event is defined and trigger.event.event_type == 'kitchen_review_flag' %}
+          {% set new_items = current_items + trigger.event.data['items'] %}
+        {% elif trigger.event is defined and trigger.event.event_type == 'kitchen_review_resolve' %}
+          {% set new_items = current_items | rejectattr('id', 'eq', trigger.event.data['id']) | list %}
+        {% else %}
+          {% set new_items = current_items %}
+        {% endif %}
+        {{ new_items }}
+    sensor:
+      - name: Kitchen pending reviews
+        unique_id: kitchen_pending_reviews
+        icon: mdi:help-circle-outline
+        state: "{{ new_items | length }}"
+        attributes:
+          items: "{{ new_items }}"
+
+# -----------------------------------------------------------------
+# Actions the knob (and dashboard) call
+# -----------------------------------------------------------------
+script:
+  kitchen_use_one:
+    alias: Kitchen - use one
+    description: Consume 1 unit of a product in Grocy, then refresh the lists.
+    mode: queued
+    fields:
+      product_id:
+        description: Grocy product ID
+        example: 12
+    sequence:
+      - action: grocy.consume_product_from_stock
+        data:
+          product_id: "{{ product_id }}"
+          amount: 1
+          transaction_type: CONSUME
+      - delay: "00:00:02"
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - binary_sensor.grocy_expiring_products
+            - binary_sensor.grocy_expired_products
+            - sensor.grocy_stock
+
+  kitchen_toss_one:
+    alias: Kitchen - toss one
+    description: Mark 1 unit of a product as spoiled/discarded in Grocy, then refresh the lists.
+    mode: queued
+    fields:
+      product_id:
+        description: Grocy product ID
+        example: 12
+    sequence:
+      - action: grocy.consume_product_from_stock
+        data:
+          product_id: "{{ product_id }}"
+          amount: 1
+          transaction_type: CONSUME
+          spoiled: true
+      - delay: "00:00:02"
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - binary_sensor.grocy_expiring_products
+            - binary_sensor.grocy_expired_products
+            - sensor.grocy_stock
+
+  kitchen_open_one:
+    alias: Kitchen - open one
+    description: Mark 1 container of a product as opened in Grocy (condiments), then refresh the lists.
+    mode: queued
+    fields:
+      product_id:
+        description: Grocy product ID
+        example: 12
+    sequence:
+      - action: grocy.open_product
+        data:
+          product_id: "{{ product_id }}"
+          amount: 1
+      - delay: "00:00:02"
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - binary_sensor.grocy_expiring_products
+            - binary_sensor.grocy_expired_products
+            - sensor.grocy_stock
+
+  kitchen_consume_opened:
+    alias: Kitchen - consume opened
+    description: >
+      Finish off whichever stock entry of a product is marked opened (condiments) -
+      just that one container, leaving any other unopened ones untouched - then refresh the lists.
+    mode: queued
+    fields:
+      product_id:
+        description: Grocy product ID
+        example: 12
+    sequence:
+      - action: rest_command.grocy_stock_entries
+        data:
+          product_id: "{{ product_id }}"
+        response_variable: entries_response
+      - variables:
+          opened_entry: >
+            {% set raw = entries_response.content %}
+            {{ (raw | from_json if raw is string else raw)
+               | selectattr('open', 'eq', 1) | list | first | default(none) }}
+      - if:
+          - condition: template
+            value_template: "{{ opened_entry is not none }}"
+        then:
+          - action: rest_command.grocy_consume_entry
+            data:
+              product_id: "{{ product_id }}"
+              amount: "{{ opened_entry.amount }}"
+              stock_id: "{{ opened_entry.stock_id }}"
+      - delay: "00:00:02"
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - binary_sensor.grocy_expiring_products
+            - binary_sensor.grocy_expired_products
+            - sensor.grocy_stock
+
+  kitchen_resolve_review:
+    alias: Kitchen - resolve a pending AI recipe-match review
+    description: >
+      Applies (or dismisses) one pending item from the AI's recipe-to-stock
+      matching queue, then removes it from the queue either way.
+    mode: queued
+    fields:
+      review_id:
+        description: The pending review item's id
+        example: "1700000000-flour"
+      accept:
+        description: true to apply the AI's suggested deduction, false to dismiss it
+        example: true
+    sequence:
+      - variables:
+          review_item: >
+            {{ (state_attr('sensor.kitchen_pending_reviews', 'items') | default([], true))
+               | selectattr('id', 'eq', review_id) | list | first | default(none) }}
+      - if:
+          - condition: template
+            value_template: "{{ accept and review_item is not none and review_item.product_id is not none }}"
+        then:
+          - action: grocy.consume_product_from_stock
+            data:
+              product_id: "{{ review_item.product_id }}"
+              amount: "{{ review_item.amount }}"
+              transaction_type: CONSUME
+      - event: kitchen_review_resolve
+        event_data:
+          id: "{{ review_id }}"
+      - delay: "00:00:02"
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - binary_sensor.grocy_expiring_products
+            - binary_sensor.grocy_expired_products
+            - sensor.grocy_stock
+
+# -----------------------------------------------------------------
+# Direct Grocy API calls for things the Grocy integration's built-in
+# services don't support (consuming one specific stock entry/container,
+# so an unopened second bottle/jar is left untouched).
+# Needs secrets.yaml: grocy_api_key
+# -----------------------------------------------------------------
+rest_command:
+  grocy_stock_entries:
+    url: "https://grocy.honeyhaus.dev/api/stock/products/{{ product_id }}/entries"
+    method: GET
+    headers:
+      GROCY-API-KEY: !secret grocy_api_key
+
+  grocy_consume_entry:
+    url: "https://grocy.honeyhaus.dev/api/stock/products/{{ product_id }}/consume"
+    method: POST
+    headers:
+      GROCY-API-KEY: !secret grocy_api_key
+      Content-Type: application/json
+    payload: '{"amount": {{ amount }}, "stock_id": "{{ stock_id }}", "transaction_type": "consume"}'
+
+  grocy_products:
+    url: "https://grocy.honeyhaus.dev/api/objects/products"
+    method: GET
+    headers:
+      GROCY-API-KEY: !secret grocy_api_key
+
+  grocy_product_groups:
+    url: "https://grocy.honeyhaus.dev/api/objects/product_groups"
+    method: GET
+    headers:
+      GROCY-API-KEY: !secret grocy_api_key
+
+  grocy_quantity_units:
+    url: "https://grocy.honeyhaus.dev/api/objects/quantity_units"
+    method: GET
+    headers:
+      GROCY-API-KEY: !secret grocy_api_key
+
+  grocy_quantity_unit_conversions:
+    url: "https://grocy.honeyhaus.dev/api/objects/quantity_unit_conversions"
+    method: GET
+    headers:
+      GROCY-API-KEY: !secret grocy_api_key
+
+  grocy_create_product:
+    url: "https://grocy.honeyhaus.dev/api/objects/products"
+    method: POST
+    headers:
+      GROCY-API-KEY: !secret grocy_api_key
+      Content-Type: application/json
+    payload: >-
+      {"name": {{ name | tojson }}, "product_group_id": 8, "location_id": 2,
+      "qu_id_purchase": 10, "qu_id_stock": 10, "qu_id_consume": 10, "qu_id_price": 10,
+      "quick_consume_amount": 1, "quick_open_amount": 1, "due_type": 1,
+      "min_stock_amount": 0, "default_best_before_days": 5, "active": 1}
+
+  grocy_add_stock:
+    url: "https://grocy.honeyhaus.dev/api/stock/products/{{ product_id }}/add"
+    method: POST
+    headers:
+      GROCY-API-KEY: !secret grocy_api_key
+      Content-Type: application/json
+    payload: >-
+      {"amount": {{ amount }}, "transaction_type": "purchase",
+      "note": {{ note | tojson }}}
+
+  mealie_timeline_events:
+    url: "https://mealie.honeyhaus.dev/api/recipes/timeline/events?orderBy=timestamp&orderDirection=desc&perPage=50"
+    method: GET
+    headers:
+      Authorization: !secret mealie_auth_header
+
+  mealie_recipe_by_id:
+    url: "https://mealie.honeyhaus.dev/api/recipes/{{ recipe_id }}"
+    method: GET
+    headers:
+      Authorization: !secret mealie_auth_header
+
+# -----------------------------------------------------------------
+# Tracks the last time the Mealie "made this" watcher looked for new
+# cook events, so the same event is never processed twice.
+# -----------------------------------------------------------------
+input_datetime:
+  kitchen_mealie_last_checked:
+    name: Kitchen - Mealie last checked
+    has_date: true
+    has_time: true
+
+# -----------------------------------------------------------------
+# Short word/status shown in the middle of the knob's idle screensaver.
+# Automations can change it with input_text.set_value.
+# -----------------------------------------------------------------
+input_text:
+  kitchen_knob_message:
+    name: Kitchen - Knob screensaver message
+    initial: "KITCHEN"
+    max: 20
+
+automation:
+  - id: kitchen_mealie_last_checked_init
+    alias: Kitchen - set Mealie last-checked to now on first run
+    trigger:
+      - trigger: homeassistant
+        event: start
+    condition:
+      - condition: template
+        value_template: "{{ states('input_datetime.kitchen_mealie_last_checked') in ['unknown', 'unavailable', 'none', none] }}"
+    action:
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.kitchen_mealie_last_checked
+        data:
+          timestamp: "{{ now().timestamp() }}"
+
+  # ---------------------------------------------------------------
+  # Watches Mealie for new "made this" timeline events, and for each
+  # one: matches the recipe's ingredients to Grocy products with an AI
+  # task, auto-deducts anything >=85% confident, queues the rest for
+  # review, and adds/creates the recipe's leftover stock.
+  # ---------------------------------------------------------------
+  - id: kitchen_mealie_cooked_watcher
+    alias: Kitchen - auto-deduct stock when a recipe is marked made in Mealie
+    mode: single
+    trigger:
+      - trigger: time_pattern
+        minutes: "/15"
+    action:
+      - action: rest_command.mealie_timeline_events
+        response_variable: timeline_resp
+        continue_on_error: true
+      - variables:
+          tl_raw: "{{ timeline_resp.content | default('{}', true) }}"
+          tl_parsed: "{{ tl_raw | from_json if tl_raw is string else tl_raw }}"
+          tl: "{{ tl_parsed['items'] | default([], true) }}"
+          last_checked_ts: "{{ as_timestamp(states('input_datetime.kitchen_mealie_last_checked'), 0) }}"
+      - variables:
+          new_events: >-
+            {% set ns = namespace(out=[]) %}
+            {% for e in tl %}
+              {% if e.subject and 'made this' in (e.subject | lower) and as_timestamp(e.timestamp, 0) > last_checked_ts %}
+                {% set ns.out = ns.out + [e] %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.out }}
+      - if:
+          - condition: template
+            value_template: "{{ new_events | count > 0 }}"
+        then:
+          - action: rest_command.grocy_products
+            response_variable: products_resp
+            continue_on_error: true
+          - action: rest_command.grocy_quantity_units
+            response_variable: qu_resp
+            continue_on_error: true
+          - action: rest_command.grocy_quantity_unit_conversions
+            response_variable: conv_resp
+            continue_on_error: true
+          - variables:
+              products_raw: "{{ products_resp.content | default('[]', true) }}"
+              products: "{{ products_raw | from_json if products_raw is string else products_raw }}"
+              qu_raw: "{{ qu_resp.content | default('[]', true) }}"
+              qu_list: "{{ qu_raw | from_json if qu_raw is string else qu_raw }}"
+              conv_raw: "{{ conv_resp.content | default('[]', true) }}"
+              conv_list: "{{ conv_raw | from_json if conv_raw is string else conv_raw }}"
+          - variables:
+              qu_names: "{{ qu_list }}"
+          - variables:
+              products_text: >-
+                {% set ns = namespace(out=[]) %}
+                {% for p in products %}
+                  {% set su = (qu_names | selectattr('id', 'eq', p.qu_id_stock) | map(attribute='name') | list | first) | default('?', true) %}
+                  {% set convs = conv_list | selectattr('to_qu_id', 'eq', p.qu_id_stock) | selectattr('product_id', 'eq', p.id) | list %}
+                  {% set cs = namespace(out=[]) %}
+                  {% for c in convs %}
+                    {% set from_name = (qu_names | selectattr('id', 'eq', c.from_qu_id) | map(attribute='name') | list | first) | default('?', true) %}
+                    {% set cs.out = cs.out + [ '1 ' + from_name + ' = ' + (c.factor | round(4) | string) + ' ' + su ] %}
+                  {% endfor %}
+                  {% set line = p.id | string + ': ' + p.name + ' (stock unit: ' + su + (' - ' + (cs.out | join('; ')) if cs.out else '') + ')' %}
+                  {% set ns.out = ns.out + [line] %}
+                {% endfor %}
+                {{ ns.out | join('\n') }}
+          - repeat:
+              for_each: "{{ new_events }}"
+              sequence:
+                - variables:
+                    recipe_id: "{{ repeat.item.recipeId }}"
+                - action: rest_command.mealie_recipe_by_id
+                  data:
+                    recipe_id: "{{ recipe_id }}"
+                  response_variable: recipe_resp
+                  continue_on_error: true
+                - variables:
+                    recipe_raw: "{{ recipe_resp.content | default(none, true) }}"
+                - if:
+                    - condition: template
+                      value_template: "{{ recipe_raw is not none }}"
+                  then:
+                    - variables:
+                        recipe: "{{ recipe_raw | from_json if recipe_raw is string else recipe_raw }}"
+                    - variables:
+                        actual_recipe_name: "{{ recipe.name }}"
+                        servings: "{{ recipe.recipeServings | default(0) | float }}"
+                        ingredients_text: >-
+                          {% set ns = namespace(out=[]) %}
+                          {% for ing in recipe.recipeIngredient | default([], true) %}
+                            {% set t = (ing.note or ing.display or '') | trim %}
+                            {% if t %}
+                              {% set ns.out = ns.out + ['- ' + t] %}
+                            {% endif %}
+                          {% endfor %}
+                          {{ ns.out | join('\n') }}
+                    - action: ai_task.generate_data
+                      data:
+                        task_name: kitchen_recipe_match
+                        entity_id: ai_task.google_ai_task
+                        instructions: >-
+                          You match recipe ingredients to grocery inventory products so the
+                          right amount can be deducted from stock when the recipe is cooked.
+
+                          The inventory list below is the complete, fixed set of products that
+                          get tracked - nothing else exists to match against, and nothing
+                          outside it should ever be suggested or created.
+
+                          For each ingredient listed below, find the single best matching
+                          product from the inventory list, or null if none of the listed
+                          products is really what this ingredient is (a null match means this
+                          ingredient simply isn't tracked - it will be ignored, not flagged, so
+                          don't force a loose match just to avoid null). When you do find a
+                          match, give the amount to deduct expressed in that product's own
+                          stock unit - use the given unit conversion facts when the
+                          ingredient's unit differs from the product's stock unit.
+
+                          Give a confidence 0-100 for every item. For a real match (product_id
+                          not null), confidence reflects how sure you are this is the right
+                          product and the right amount - 90+ for an exact, obvious match; lower
+                          when the product name, brand, or unit conversion is a guess. For a
+                          null match, confidence doesn't matter (it will be ignored either
+                          way) - just use 0.
+
+                          Respond with ONLY a raw JSON array, no markdown code fences, no
+                          commentary, no leading or trailing text. Each item must look
+                          exactly like: {"ingredient": "<original ingredient text>",
+                          "product_id": <int or null>, "amount": <number or null>,
+                          "confidence": <integer 0-100>}
+
+                          Ingredients:
+                          {{ ingredients_text }}
+
+                          Inventory products (id: name, stock unit, known conversions):
+                          {{ products_text }}
+                      response_variable: ai_resp
+                      continue_on_error: true
+                    - variables:
+                        ai_raw: "{{ ai_resp.data | default(none, true) }}"
+                    - if:
+                        - condition: template
+                          value_template: "{{ ai_raw is not none }}"
+                      then:
+                        - variables:
+                            matches_clean: >-
+                              {{ (ai_raw | trim)
+                                 | regex_replace('^```[a-zA-Z]*\\s*', '')
+                                 | regex_replace('```\\s*$', '')
+                                 | trim }}
+                        - variables:
+                            matches: "{{ matches_clean | from_json }}"
+                        - repeat:
+                            for_each: "{{ matches }}"
+                            sequence:
+                              - if:
+                                  - condition: template
+                                    value_template: >-
+                                      {{ repeat.item.product_id is not none and repeat.item.amount is not none
+                                         and (repeat.item.confidence | int(0)) >= 85 }}
+                                then:
+                                  - action: grocy.consume_product_from_stock
+                                    data:
+                                      product_id: "{{ repeat.item.product_id }}"
+                                      amount: "{{ repeat.item.amount }}"
+                                      transaction_type: CONSUME
+                                    continue_on_error: true
+                                else:
+                                  - if:
+                                      - condition: template
+                                        value_template: "{{ repeat.item.product_id is not none }}"
+                                    then:
+                                      - event: kitchen_review_flag
+                                        event_data:
+                                          items:
+                                            - id: >-
+                                                {{ (as_timestamp(now()) | int | string) + '-' + (repeat.item.ingredient | default('item', true) | replace(' ', '_') | lower) }}
+                                              recipe_name: "{{ actual_recipe_name }}"
+                                              ingredient: "{{ repeat.item.ingredient }}"
+                                              product_id: "{{ repeat.item.product_id }}"
+                                              product_name: >-
+                                                {{ (products | selectattr('id', 'eq', repeat.item.product_id) | list | first).name
+                                                   if repeat.item.product_id is not none else none }}
+                                              amount: "{{ repeat.item.amount }}"
+                                              confidence: "{{ repeat.item.confidence }}"
+                    - variables:
+                        leftover_servings: "{{ servings if servings > 0 else 4 }}"
+                        leftover_product: >-
+                          {{ products | selectattr('product_group_id', 'eq', 8) | selectattr('name', 'eq', actual_recipe_name) | list | first | default(none) }}
+                    - if:
+                        - condition: template
+                          value_template: "{{ leftover_product is none }}"
+                      then:
+                        - action: rest_command.grocy_create_product
+                          data:
+                            name: "{{ actual_recipe_name }}"
+                          response_variable: new_product_resp
+                          continue_on_error: true
+                        - variables:
+                            new_product_raw: "{{ new_product_resp.content | default(none, true) }}"
+                        - if:
+                            - condition: template
+                              value_template: "{{ new_product_raw is not none }}"
+                          then:
+                            - variables:
+                                new_product_id: "{{ (new_product_raw | from_json if new_product_raw is string else new_product_raw).created_object_id }}"
+                            - action: rest_command.grocy_add_stock
+                              data:
+                                product_id: "{{ new_product_id }}"
+                                amount: "{{ leftover_servings }}"
+                                note: "Leftover from cooking {{ actual_recipe_name }} (auto, via Mealie)"
+                              continue_on_error: true
+                      else:
+                        - action: rest_command.grocy_add_stock
+                          data:
+                            product_id: "{{ leftover_product.id }}"
+                            amount: "{{ leftover_servings }}"
+                            note: "Leftover from cooking {{ actual_recipe_name }} (auto, via Mealie)"
+                          continue_on_error: true
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.kitchen_mealie_last_checked
+        data:
+          timestamp: >-
+            {{ ([last_checked_ts, now().timestamp()]
+                + (new_events | map(attribute='timestamp') | map('as_timestamp') | list))
+               | max }}
+      - action: homeassistant.update_entity
+        target:
+          entity_id:
+            - binary_sensor.grocy_expiring_products
+            - binary_sensor.grocy_expired_products
+            - sensor.grocy_stock
