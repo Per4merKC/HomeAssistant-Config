@@ -7,18 +7,22 @@ description: >
   - the floor drops once a plant's own temperature sensor reads below its
   normal min_temperature, i.e. garage dormancy). Only notifies/announces
   when a plant is actually dry, and only once everyone is out of bed and
-  someone is home - never on a fixed watering schedule.
+  someone is home - never on a fixed watering schedule. Checks starting at
+  9am, then waits (up to noon) for both bed sensors to clear; a sensor
+  reading "unknown" (e.g. after a Home Assistant restart, since Withings
+  doesn't persist this sensor's state) counts as out of bed. If nobody's
+  up by noon, skips silently for the day.
 mode: single
 trigger:
   - platform: time
     at: "09:00:00"
-condition:
-  - condition: state
-    entity_id: binary_sensor.withings_in_bed_john
-    state: "off"
-  - condition: state
-    entity_id: binary_sensor.withings_in_bed_robert
-    state: "off"
+condition: []
+action:
+  - wait_template: >-
+      {{ states('binary_sensor.withings_in_bed_john') in ['off','unknown']
+         and states('binary_sensor.withings_in_bed_robert') in ['off','unknown'] }}
+    timeout: "03:00:00"
+    continue_on_timeout: false
   - condition: or
     conditions:
       - condition: state
@@ -27,7 +31,6 @@ condition:
       - condition: state
         entity_id: person.robert
         state: "home"
-action:
   - variables:
       plants: >-
         {% set plant_list = [
